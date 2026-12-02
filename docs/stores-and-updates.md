@@ -66,6 +66,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
 ```
 
+The agent needs a key here, because it repairs steps in CI. Pass the one your provider reads, like `ANTHROPIC_API_KEY`, instead of `AI_GATEWAY_API_KEY` if you don't use the Gateway. See [Keys in CI](models.md#keys-in-ci).
+
 Sharded runs deliver from `playwright merge-reports` instead. See [the design notes](design.md#delivering-through-github).
 
 Pull requests from forks and Dependabot get a read-only token and no secrets, so both policies act as `refuse()` there.

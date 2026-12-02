@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
-import { DEFAULT_MODEL, editConfig } from "../src/cli/config-edit";
+import { editConfig } from "../src/cli/config-edit";
+import { findProvider, GATEWAY, type ModelChoice } from "../src/cli/providers";
 import { loadParser, type Parse } from "../src/cli/source";
 
 const parse: Parse =
@@ -18,8 +19,18 @@ const CREATE_PLAYWRIGHT = fs.readFileSync(
 	"utf8",
 );
 
-function edit(code: string, file = "playwright.config.ts", esm = true) {
-	return editConfig({ code, file, parse, esm, model: DEFAULT_MODEL });
+const DEFAULT_CHOICE: ModelChoice = {
+	provider: GATEWAY,
+	model: GATEWAY.defaultModel,
+};
+
+function edit(
+	code: string,
+	file = "playwright.config.ts",
+	esm = true,
+	model = DEFAULT_CHOICE,
+) {
+	return editConfig({ code, file, parse, esm, model });
 }
 
 test("the config from npm init playwright", () => {
@@ -323,7 +334,7 @@ test("a config that's already set up is left alone", () => {
 	expect(second.code).toBe(first);
 	expect(second.added).toEqual([]);
 	expect(second.manual).toEqual([]);
-	expect(second.gatewayModel).toBe(DEFAULT_MODEL);
+	expect(second.model).toEqual(DEFAULT_CHOICE);
 });
 
 test("a config that already loads .env keeps its own loading", () => {
@@ -468,7 +479,7 @@ export default defineConfig<IntentUseOptions>({
 	use: { intent },
 });
 `);
-	expect(customModel.gatewayModel).toBeUndefined();
+	expect(customModel.model).toBeUndefined();
 });
 
 test("a CRLF create-playwright config replaces the commented dotenv block", () => {
@@ -477,4 +488,49 @@ test("a CRLF create-playwright config replaces the commented dotenv block", () =
 
 	expect(result.code).not.toContain("// import dotenv from");
 	expect(result.code).toContain("process.loadEnvFile(envFile)");
+});
+
+test("a provider's model is imported from its package, and read back", () => {
+	const anthropic = findProvider("anthropic");
+	if (!anthropic) throw new Error("No anthropic provider.");
+	const model = { provider: anthropic, model: "claude-opus-5-5" };
+	const config = `import { defineConfig } from "@playwright/test";
+import "dotenv/config";
+
+export default defineConfig({ testDir: "./tests" });
+`;
+
+	const first = edit(config, "playwright.config.ts", true, model);
+	expect(first.code).toContain(
+		'import { anthropic } from "@ai-sdk/anthropic";',
+	);
+	expect(first.code).toContain('model: anthropic("claude-opus-5-5"),');
+
+	const second = edit(first.code);
+	expect(second.code).toBe(first.code);
+	expect(second.model).toEqual(model);
+});
+
+test("a provider import doesn't collide with an existing name", () => {
+	const google = findProvider("google");
+	if (!google) throw new Error("No google provider.");
+	const result = edit(
+		`import { defineConfig } from "@playwright/test";
+import "dotenv/config";
+
+const google = "https://google.com";
+
+export default defineConfig({ testDir: "./tests" });
+`,
+		"playwright.config.ts",
+		true,
+		{ provider: google, model: "gemini-3.1-pro-preview" },
+	);
+
+	expect(result.code).toContain(
+		'import { google as googleProvider } from "@ai-sdk/google";',
+	);
+	expect(result.code).toContain(
+		'model: googleProvider("gemini-3.1-pro-preview"),',
+	);
 });

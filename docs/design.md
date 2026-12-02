@@ -94,7 +94,9 @@ The library owns the browser, cache and limits. An `IntentAgent` observes, runs 
 
 Users choose a model, not an agent. People should be able to bring their plan or provider, but not their own agent loop, so `use.intent.agent` is only a hook for this library's tests.
 
-The built-in agent takes any AI SDK model, so `use.intent.model` can be a provider's model or a Vercel AI Gateway id like `"openai/gpt-6-luna"`. It explores with `run` and `look`, then ends with `finish` or `fail`. Each generation attaches a transcript to the test. Observations list the page's test ids, because the ARIA snapshot doesn't show them.
+The built-in agent takes any AI SDK model, so `use.intent.model` can be a provider's model or a Vercel AI Gateway id like `"openai/gpt-6-luna"`. It explores with `run` and `look`, then ends with `finish` or `fail`. Each generation attaches a transcript to the test. Observations list the page's test ids, because the ARIA snapshot doesn't show them. `screenshots: false` drops `look`, for models that can't read images, since every `run` result already has the page's ARIA snapshot.
+
+An end tool only counts when it's the turn's only call, so the agent has seen what its `run` calls did before it decides. OpenAI and Anthropic are asked for one call per turn. Other providers, like Google, can still batch calls, so an end tool that comes with others gets a result saying it was ignored, and the loop goes on. A reply with no tool call gets a reminder to call one. Claude models don't accept a forced tool choice, so they get `auto`, and so does any provider that answers without a tool despite `required`. All of these turns count toward `maxTurns`.
 
 Everything the model reads is in `src/agent/prompts.ts`. The two prompts, `generate` and `diagnose`, say what good work looks like. They're exported as `defaultPrompts`, and `use.intent.prompts` can extend or replace them. The tools can't change, so how to use them correctly lives in the tool descriptions, where a custom prompt can't remove it. A prompt can't get around the limits the library enforces, but it can produce worse code.
 
@@ -203,7 +205,8 @@ Pull requests from forks and Dependabot get a read-only token and no secrets, so
 - Fixtures keep working because of one rule: every import of `test` from `@playwright/test` becomes one from `playwright-intent`. A fixture or option already called `ai` or `intent` stops it before anything is written.
 - Every answer is gathered before anything is written, and the install runs last. Each part checks whether it's already done, so running it again only adds what's missing.
 - It only prompts with a TTY. Otherwise it takes defaults, and stops with the command to run when it can't choose, so agents and scripts can run it. The key is read from the environment or `.env`, and never taken as an option.
-- It checks the key with Vercel AI Gateway's credits and model list, which costs nothing.
+- It asks which provider to use: the Gateway, OpenAI, Anthropic or Google. Without a terminal, it takes `--provider`, or the first provider whose key is set, or the Gateway. The provider's package is pinned to the major version that matches this library's `ai`.
+- It checks the key by looking up the model, with the Gateway's credits and model list or the provider's models endpoint, which costs nothing. A network error skips the check.
 
 ## Defaults taken for the MVP
 
@@ -223,8 +226,6 @@ See [open-questions.md](open-questions.md) for postponed questions, and [step-qu
 - Setting up CI in `init`: passing the key to the workflow, and the permissions `commit()` and `propose()` need.
 - A summary reporter, and type-checking step files.
 - `ai.expect`.
-- Sending screenshots to OpenAI-compatible providers. By default they stringify tool results, so `look` would send base64 text unless `supportsMultiPartToolContent` is set.
-- Parallel tool calls on providers other than OpenAI, where a model could call `run` and `finish` in the same turn.
 - Replacing a step mid-process. Node caches each import, so a test that repeats in the same worker after a repair, with `--repeat-each`, replays the old code until the next process.
 
 ### Using a ChatGPT plan

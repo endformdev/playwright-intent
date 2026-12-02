@@ -1,13 +1,98 @@
 ---
 title: Models
-description: Use any AI SDK model that supports tool calling, through Vercel AI Gateway or your own provider.
+description: Choose where the agent's model comes from, like Vercel AI Gateway, your own OpenAI, Anthropic or Google key, a company cloud, or a self-hosted server.
 sidebar:
   order: 2
 ---
 
-The agent writes steps with the model you set in `model`.
+The agent writes steps with the model you set in `model`. It only runs when a step is new or a saved step fails. Every other run replays saved code without calling a model.
 
-`model` takes any [AI SDK](https://ai-sdk.dev) model that supports tool calling. A string goes through Vercel AI Gateway. To use anything else, install its provider and pass the model:
+`model` takes either of these:
+
+- A [Vercel AI Gateway](https://vercel.com/ai-gateway) model id, like `"openai/gpt-6-luna"`.
+- A model from any [AI SDK](https://ai-sdk.dev/providers) provider package, like `anthropic("claude-opus-5-5")`.
+
+## Choosing where the model comes from
+
+| You have                                                     | Use                                                              | Set up with                         |
+| ------------------------------------------------------------ | ---------------------------------------------------------------- | ----------------------------------- |
+| No key yet, or you want to try models from several providers | [Vercel AI Gateway](#vercel-ai-gateway)                          | `npx playwright-intent init`        |
+| An OpenAI, Anthropic or Google API key                       | [That provider's package](#openai-anthropic-and-google)          | `init --provider <name>`, see below |
+| Models in your company's AWS, Azure or Google Cloud account  | [Bedrock, Azure OpenAI or Vertex AI](#company-cloud-accounts)    | By hand                             |
+| An OpenRouter account                                        | [OpenRouter](#openrouter)                                        | By hand                             |
+| LiteLLM, Ollama, vLLM or a company proxy                     | [An OpenAI-compatible provider](#self-hosted-models-and-proxies) | By hand                             |
+
+`init` asks which provider to use, and picks the first one whose key it finds in the environment or `.env`. See [Setup](setup.md).
+
+## What the model needs
+
+- **Tool calling.** The agent only works through tools: it runs Playwright code with `run`, and ends with `finish` or `fail`.
+- **Images in tool results.** `look` returns a screenshot of the page. For a model that can't read images, set `screenshots: false` in the intent options. The agent still reads the page's ARIA snapshot and test ids after every action.
+- **Skill at writing Playwright.** Small models call the tools correctly but write weaker steps, so review what they save.
+
+The agent makes one tool call at a time, so `run` has returned before it decides it's done. It asks OpenAI and Anthropic models for this. Other providers, like Google, can still make several calls at once. When one of those calls ends the task, the agent ignores it and asks the model to call it again on its own.
+
+## Models we've tried
+
+| Model                                           | What we've seen                                          |
+| ----------------------------------------------- | -------------------------------------------------------- |
+| `openai/gpt-6-luna`                             | The default, used in most of our trials                  |
+| `anthropic/claude-opus-5.5` (`claude-opus-5-5`) | Wrote working steps for a three-step test in a trial app |
+| `google/gemini-3.1-pro-preview`                 | Wrote working steps for a three-step test in a trial app |
+
+Other models that support tool calling and images should work too. If you try one, tell us how it went in an [issue](https://github.com/endformdev/playwright-intent/issues).
+
+## Vercel AI Gateway
+
+Pass a model id as a string, and set `AI_GATEWAY_API_KEY` in `.env` or your environment. Get a key at [vercel.com/ai-gateway](https://vercel.com/ai-gateway).
+
+```ts
+// In the intent options:
+model: "anthropic/claude-opus-5.5",
+```
+
+Gateway ids are `provider/model`, and can differ from the provider's own naming. Find them in the [model list](https://vercel.com/ai-gateway/models).
+
+## OpenAI, Anthropic and Google
+
+To use your own key with one of these, run `init` with the provider, or set it up by hand:
+
+```bash
+npx playwright-intent@latest init --provider anthropic
+```
+
+| Provider  | Package             | Model                              | Key                            |
+| --------- | ------------------- | ---------------------------------- | ------------------------------ |
+| OpenAI    | `@ai-sdk/openai`    | `openai("gpt-6-luna")`             | `OPENAI_API_KEY`               |
+| Anthropic | `@ai-sdk/anthropic` | `anthropic("claude-opus-5-5")`     | `ANTHROPIC_API_KEY`            |
+| Google    | `@ai-sdk/google`    | `google("gemini-3.1-pro-preview")` | `GOOGLE_GENERATIVE_AI_API_KEY` |
+
+By hand, install the package as a dev dependency, import the provider, and set its key in `.env` or your environment:
+
+```ts
+import { anthropic } from "@ai-sdk/anthropic";
+
+const intent = {
+	model: anthropic("claude-opus-5-5"),
+	store: fileStore({ updates: { local: allow(), ci: refuse() } }),
+} satisfies IntentOptions;
+```
+
+Each provider reads its key from the variable in the table. Use the provider's own model ids here, not the Gateway's.
+
+## Company cloud accounts
+
+These providers sign in with your cloud account instead of an API key, so models stay inside it. Install the package, then pass a model the same way:
+
+| Cloud            | Package                  | Model                              | Credentials                                                                                                                                                                |
+| ---------------- | ------------------------ | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Amazon Bedrock   | `@ai-sdk/amazon-bedrock` | `bedrock("<Bedrock model id>")`    | `AWS_REGION`, plus `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or a `credentialProvider`                                                                              |
+| Azure OpenAI     | `@ai-sdk/azure`          | `azure("<deployment name>")`       | `AZURE_RESOURCE_NAME` and `AZURE_API_KEY`                                                                                                                                  |
+| Google Vertex AI | `@ai-sdk/google-vertex`  | `vertex("gemini-3.1-pro-preview")` | `GOOGLE_VERTEX_PROJECT` and `GOOGLE_VERTEX_LOCATION`, with [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials) |
+
+For Claude on Vertex AI, import `vertexAnthropic` from `@ai-sdk/google-vertex/anthropic`. Each provider's [AI SDK page](https://ai-sdk.dev/providers) lists its other ways to sign in.
+
+## OpenRouter
 
 ```ts
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
@@ -16,11 +101,13 @@ const openrouter = createOpenRouter({
 	apiKey: process.env.OPENROUTER_API_KEY,
 });
 
-// In use.intent:
+// In the intent options:
 model: openrouter.chat("openai/gpt-6-luna"),
 ```
 
-For LiteLLM, Ollama, or a company proxy, use an OpenAI-compatible provider:
+## Self-hosted models and proxies
+
+For LiteLLM, Ollama, vLLM or a company proxy, use an OpenAI-compatible provider:
 
 ```ts
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
@@ -29,12 +116,45 @@ const proxy = createOpenAICompatible({
 	name: "proxy",
 	baseURL: "http://localhost:4000/v1",
 	apiKey: process.env.PROXY_API_KEY,
+	// Only if the server accepts images in tool results:
+	supportsMultiPartToolContent: true,
 });
 
-// In use.intent:
-model: proxy("gpt-6-luna"),
+const intent = {
+	model: proxy("gpt-6-luna"),
+	// Without supportsMultiPartToolContent, turn screenshots off:
+	screenshots: false,
+	store: fileStore({ updates: { local: allow(), ci: refuse() } }),
+} satisfies IntentOptions;
 ```
 
-Providers that wrap a CLI, like Codex CLI or Claude Code, run their own tools instead of ours, so they won't work.
+OpenAI-compatible providers send tool results as text unless `supportsMultiPartToolContent` is set. A screenshot would then reach the model as a long base64 string, so either set it, when your server accepts images in tool results, or set `screenshots: false`.
 
-So far, generated steps have only been tried with `openai/gpt-6-luna`.
+Some servers ignore the request to always call a tool. When a reply has no tool call, the agent asks the model to continue with one, which counts as a turn.
+
+## A different model in CI
+
+The options are plain TypeScript, so the model can come from the environment:
+
+```ts
+model: process.env.INTENT_MODEL ?? "openai/gpt-6-luna",
+```
+
+## Keys in CI
+
+CI only needs a key when it can generate or repair steps. With `ci: refuse()`, as `init` sets up, CI replays saved steps and never calls a model.
+
+With `propose()`, `commit()` or a remote store, pass your provider's key to the job that runs the tests, under the name its provider reads:
+
+```yaml
+- run: npx playwright test
+  env:
+    ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+When a provider refuses the key, the test fails with the provider's message. For the providers `init` sets up, it also names the variable to check.
+
+## What doesn't work
+
+- Providers that wrap a CLI, like Codex CLI or Claude Code, run their own tools instead of the agent's.
+- Subscription plans, like ChatGPT or Claude plans, can't be used yet. Use an API key, or the Gateway.

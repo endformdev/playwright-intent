@@ -16,8 +16,20 @@ export interface IntentLimits {
  * so tests and the reporter agree on where steps go.
  */
 export interface IntentOptions {
-	/** The AI SDK model used by the built-in agent. */
+	/**
+	 * The model the built-in agent writes steps with: a Vercel AI Gateway id
+	 * like `"openai/gpt-6-luna"`, or an AI SDK model from a provider package.
+	 *
+	 * @see https://endform.dev/docs/intent/models
+	 */
 	model?: LanguageModel;
+	/**
+	 * Whether the agent can take screenshots of the page. Turn it off for models
+	 * that can't read images, and for OpenAI-compatible providers that can't
+	 * take images in tool results. The agent still reads the page's ARIA
+	 * snapshot. On by default.
+	 */
+	screenshots?: boolean;
 	/**
 	 * Replaces the built-in agent, and takes priority over `model`.
 	 *

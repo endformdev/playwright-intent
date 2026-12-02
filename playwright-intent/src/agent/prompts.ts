@@ -198,6 +198,14 @@ export const TOOL_TEXT = {
 	},
 } satisfies Record<string, ToolText>;
 
+/** What the agent is told when a turn can't end the task. */
+export const LOOP_TEXT = {
+	endWithOtherCalls:
+		"Ignored, because it came with other tool calls. Check their results, then end with a call on its own.",
+	noToolCall:
+		"Continue with a tool call. Every reply has to call a tool, and the task only ends with one of the tools that end it.",
+};
+
 /** Only the latest output matters, and pages can log a lot. */
 const MAX_CONSOLE_LINES = 20;
 

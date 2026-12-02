@@ -15,7 +15,13 @@ script runs it, it uses the defaults below and never waits for input.
 
 Options:
   --config <path>  The Playwright config to set up, when there's more than one
-  --model <id>     The Vercel AI Gateway model to use (default: openai/gpt-6-luna)
+  --provider <id>  Where the model comes from: gateway, openai, anthropic or
+                   google. By default, the first one with a key in the
+                   environment or .env, or else gateway (Vercel AI Gateway)
+  --model <id>     The model, in the provider's own naming. By default
+                   openai/gpt-6-luna on gateway, gpt-6-luna on openai,
+                   claude-opus-5-5 on anthropic and gemini-3.1-pro-preview
+                   on google
   --dry-run        List the changes, and write nothing
   --no-install     Don't install packages, and print the command instead
   --no-rewrite     Don't change imports in test files
@@ -68,6 +74,7 @@ export async function runCli(args: string[]): Promise<number> {
 		return await init({
 			cwd: process.cwd(),
 			config: values.config,
+			provider: values.provider,
 			model: values.model,
 			install: !values["no-install"],
 			rewrite: !values["no-rewrite"],
@@ -90,6 +97,7 @@ function parse(args: string[]) {
 		strict: true,
 		options: {
 			config: { type: "string" },
+			provider: { type: "string" },
 			model: { type: "string" },
 			"dry-run": { type: "boolean" },
 			"no-install": { type: "boolean" },

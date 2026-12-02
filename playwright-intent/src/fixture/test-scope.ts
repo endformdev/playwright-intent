@@ -62,7 +62,10 @@ export function createTestScope(
 			? null
 			: (options.agent ??
 				(options.model
-					? createAiSdkAgent(options.model, options.prompts)
+					? createAiSdkAgent(options.model, {
+							prompts: options.prompts,
+							screenshots: options.screenshots,
+						})
 					: null)),
 		store: options.store.open(intentRoot),
 		updates,

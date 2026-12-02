@@ -214,7 +214,7 @@ function cleanEnvironment(): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = {};
 	for (const [name, value] of Object.entries(process.env)) {
 		if (
-			!/^(TEST_|PW_|GITHUB_|INTENT_|AI_GATEWAY_|npm_|CI$|FORCE_COLOR$|NO_COLOR$)/i.test(
+			!/^(TEST_|PW_|GITHUB_|INTENT_|AI_GATEWAY_|OPENAI_API_KEY$|ANTHROPIC_API_KEY$|GOOGLE_GENERATIVE_AI_API_KEY$|npm_|CI$|FORCE_COLOR$|NO_COLOR$)/i.test(
 				name,
 			)
 		) {

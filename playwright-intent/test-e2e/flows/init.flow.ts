@@ -431,6 +431,48 @@ export default defineConfig({
 	);
 
 	flow(
+		"sets up a provider's own model, and installs its package",
+		async ({ createWorkspace }) => {
+			const workspace = await createWorkspace(await createPlaywrightSuite());
+
+			const result = await workspace.intent("init", "--provider", "anthropic");
+
+			expect(result.exitCode, result.stderr).toBe(0);
+			expect(await workspace.npmCalls()).toEqual([
+				`${INSTALL} @ai-sdk/anthropic@^4`,
+			]);
+			const config = await workspace.read("playwright.config.ts");
+			expect(config).toContain(
+				"import { anthropic } from '@ai-sdk/anthropic';",
+			);
+			expect(config).toContain("  model: anthropic('claude-opus-5-5'),");
+			expect(result.stdout).toContain(
+				"Add ANTHROPIC_API_KEY to .env, or set it in your environment. Get a key at https://platform.claude.com/settings/keys.",
+			);
+
+			const again = await workspace.intent("init");
+
+			expect(again.stdout).toContain(
+				"playwright-intent is already set up in playwright.config.ts. Nothing to change.",
+			);
+			expect(again.stdout).toContain("Add ANTHROPIC_API_KEY to .env");
+		},
+	);
+
+	flow("stops on a provider it doesn't know", async ({ createWorkspace }) => {
+		const workspace = await createWorkspace(await createPlaywrightSuite());
+		const before = await workspace.snapshot();
+
+		const result = await workspace.intent("init", "--provider", "mistral");
+
+		expect(result.exitCode).toBe(1);
+		expect(result.stderr).toContain(
+			"There's no provider called mistral. Use one of gateway, openai, anthropic, google",
+		);
+		expect(await workspace.snapshot()).toEqual(before);
+	});
+
+	flow(
 		"leaves a test package that builds on Playwright to the user",
 		async ({ createWorkspace }) => {
 			const workspace = await createWorkspace({

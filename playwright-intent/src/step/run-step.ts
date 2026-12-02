@@ -178,7 +178,7 @@ async function generateStep(
 	}
 	if (!scope.agent) {
 		throw new IntentNoAgentError(
-			`Generating "${intent}" needs use.intent.model in playwright.config.ts.`,
+			`Generating "${intent}" needs a model. Set use.intent.model in playwright.config.ts to a Vercel AI Gateway id like "openai/gpt-6-luna", or to a model from an AI SDK provider. See https://endform.dev/docs/intent/models`,
 		);
 	}
 	const agent = scope.agent;
