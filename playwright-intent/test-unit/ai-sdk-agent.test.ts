@@ -24,6 +24,42 @@ test("an end tool called with other tools waits for their results", async () => 
 	);
 });
 
+test("a turn's runs go one at a time, in order", async () => {
+	const model = mockModel([
+		[call("run", { code: "first" }), call("run", { code: "second" })],
+		[finish("code")],
+	]);
+	const session = fakeSession();
+
+	await createAiSdkAgent(model).generate(TASK, session);
+
+	expect(session.events).toEqual([
+		"start first",
+		"end first",
+		"start second",
+		"end second",
+	]);
+});
+
+test("a turn's runs after a failed one are skipped", async () => {
+	const model = mockModel([
+		[
+			call("run", { code: "click fails" }),
+			call("run", { code: "fill the form" }),
+		],
+		[call("run", { code: "click again" })],
+		[finish("code")],
+	]);
+	const session = fakeSession();
+
+	await createAiSdkAgent(model).generate(TASK, session);
+
+	expect(session.runs).toEqual(["click fails", "click again"]);
+	expect(JSON.stringify(model.doGenerateCalls[1]?.prompt)).toContain(
+		LOOP_TEXT.skippedAfterFailure,
+	);
+});
+
 test("a reply without a tool call is asked to continue", async () => {
 	const model = mockModel([
 		[{ type: "text", text: "I clicked it." }],
@@ -154,14 +190,26 @@ function finish(code: string): Content {
 	return call("finish", { code, page: "ready" });
 }
 
-function fakeSession(): AgentSession & { runs: string[] } {
+/** Code containing "fails" fails. `events` shows whether runs overlapped. */
+function fakeSession(): AgentSession & { runs: string[]; events: string[] } {
 	const runs: string[] = [];
+	const events: string[] = [];
 	return {
 		runs,
+		events,
 		observe: async () => OBSERVATION,
 		run: async (code) => {
 			runs.push(code);
-			return { ok: true, logs: [], observation: OBSERVATION };
+			events.push(`start ${code}`);
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			events.push(`end ${code}`);
+			const ok = !code.includes("fails");
+			return {
+				ok,
+				...(ok ? {} : { error: "Timed out" }),
+				logs: [],
+				observation: OBSERVATION,
+			};
 		},
 	};
 }

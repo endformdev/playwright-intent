@@ -30,7 +30,11 @@ The agent writes steps with the model you set in `model`. It only runs when a st
 - **Images in tool results.** `look` returns a screenshot of the page. For a model that can't read images, set `screenshots: false` in the intent options. The agent still reads the page's ARIA snapshot and test ids after every action.
 - **Skill at writing Playwright.** Small models call the tools correctly but write weaker steps, so review what they save.
 
-The agent makes one tool call at a time, so `run` has returned before it decides it's done. It asks OpenAI and Anthropic models for this. Other providers, like Google, can still make several calls at once. When one of those calls ends the task, the agent ignores it and asks the model to call it again on its own.
+Every tool call acts on the same live page, so the agent wants to see what each one did before it decides the next. It asks OpenAI and Anthropic models for one call per turn. Other providers, like Google, can still make several calls in one turn, and the agent handles those like this:
+
+- The calls run one at a time, in the order the model wrote them.
+- Once a `run` fails, the turn's later `run` calls are skipped, because they were written for a page that isn't there.
+- A call that ends the task is ignored when it comes with other calls, and the model is asked to make it again on its own.
 
 ## Models we've tried
 

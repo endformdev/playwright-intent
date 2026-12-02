@@ -46,8 +46,9 @@ export function createAiSdkAgent(
 
 /**
  * Asks every provider that has a switch for it to make one tool call per turn,
- * so `run` has returned before the agent decides to end. Providers without
- * one, like Google, are kept in line by `runAgent`.
+ * so `run` has returned before the agent decides what to do next. Providers
+ * without one, like Google, can still batch calls, and `runAgent` runs those
+ * one at a time.
  */
 const ONE_TOOL_CALL_PER_TURN = {
 	openai: { parallelToolCalls: false },
@@ -85,13 +86,24 @@ async function runAgent(
 	} = await import("ai");
 
 	const transcript: string[] = [];
+	// A turn's calls run one at a time, in order. Once a `run` fails, the
+	// turn's later ones were written for a page that isn't there.
+	let failedRunThisTurn = false;
 	const tools: ToolSet = {
 		run: tool({
 			description: TOOL_TEXT.run.description,
 			inputSchema: jsonSchema<{ code: string }>(TOOL_TEXT.run.schema),
 			strict: true,
 			execute: async ({ code }) => {
-				const output = formatRunResult(await session.run(code));
+				if (failedRunThisTurn) {
+					transcript.push(`--- run skipped\n${code}`);
+					return LOOP_TEXT.skippedAfterFailure;
+				}
+				// Stays set if `run` itself throws.
+				failedRunThisTurn = true;
+				const result = await session.run(code);
+				failedRunThisTurn = !result.ok;
+				const output = formatRunResult(result);
 				transcript.push(`--- run\n${code}\n--- result\n${output}`);
 				return output;
 			},
@@ -176,6 +188,11 @@ async function runAgent(
 						stopWhen: isStepCount(run.maxTurns - turns),
 						abortSignal: timeout,
 						providerOptions: ONE_TOOL_CALL_PER_TURN,
+						// Every call acts on the same live page.
+						toolCallConcurrency: 1,
+						onStepStart: () => {
+							failedRunThisTurn = false;
+						},
 					}),
 					timedOut,
 				]);
