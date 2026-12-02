@@ -22,7 +22,7 @@ The agent writes steps with the model you set in `model`. It only runs when a st
 | An OpenRouter account                                        | [OpenRouter](#openrouter)                                        | By hand                             |
 | LiteLLM, Ollama, vLLM or a company proxy                     | [An OpenAI-compatible provider](#self-hosted-models-and-proxies) | By hand                             |
 
-`init` asks which provider to use, and picks the first one whose key it finds in the environment or `.env`. See [Setup](setup.md).
+In a terminal, `init` asks which provider to use. When an agent or a script runs it, it takes `--provider`, or the first provider whose key it finds in the environment or `.env`, or the Gateway. See [Setup](setup.md).
 
 ## What the model needs
 
@@ -86,7 +86,7 @@ Each provider reads its key from the variable in the table. Use the provider's o
 
 ## Company cloud accounts
 
-These providers sign in with your cloud account instead of an API key, so models stay inside it. Install the package, then pass a model the same way:
+These providers serve models from your company's own cloud account. Install the package, then pass a model the same way:
 
 | Cloud            | Package                  | Model                              | Credentials                                                                                                                                                                |
 | ---------------- | ------------------------ | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -120,19 +120,16 @@ const proxy = createOpenAICompatible({
 	name: "proxy",
 	baseURL: "http://localhost:4000/v1",
 	apiKey: process.env.PROXY_API_KEY,
-	// Only if the server accepts images in tool results:
-	supportsMultiPartToolContent: true,
 });
 
 const intent = {
 	model: proxy("gpt-6-luna"),
-	// Without supportsMultiPartToolContent, turn screenshots off:
 	screenshots: false,
 	store: fileStore({ updates: { local: allow(), ci: refuse() } }),
 } satisfies IntentOptions;
 ```
 
-OpenAI-compatible providers send tool results as text unless `supportsMultiPartToolContent` is set. A screenshot would then reach the model as a long base64 string, so either set it, when your server accepts images in tool results, or set `screenshots: false`.
+OpenAI-compatible providers send tool results as text, so a screenshot would reach the model as a long base64 string. That's why this example sets `screenshots: false`. If your server accepts images in tool results, set `supportsMultiPartToolContent: true` in `createOpenAICompatible` instead, and leave screenshots on.
 
 Some servers ignore the request to always call a tool. When a reply has no tool call, the agent asks the model to continue with one, which counts as a turn.
 
@@ -148,7 +145,7 @@ model: process.env.INTENT_MODEL ?? "openai/gpt-6-luna",
 
 CI only needs a key when it can generate or repair steps. With `ci: refuse()`, as `init` sets up, CI replays saved steps and never calls a model.
 
-With `propose()`, `commit()` or a remote store, pass your provider's key to the job that runs the tests, under the name its provider reads:
+With `propose()`, `commit()` or a remote store, pass your provider's key to the job that runs the tests, under the name the provider reads:
 
 ```yaml
 - run: npx playwright test

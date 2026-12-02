@@ -5,7 +5,9 @@
 export interface ModelProvider {
 	/** What `--provider` takes. */
 	id: string;
-	/** How the question names it. */
+	/** What messages call it. */
+	name: string;
+	/** How the question describes it. */
 	label: string;
 	/**
 	 * The AI SDK provider package, with the major version that works with the
@@ -33,6 +35,7 @@ export interface ModelChoice {
 
 export const GATEWAY: ModelProvider = {
 	id: "gateway",
+	name: "Vercel AI Gateway",
 	label: "Vercel AI Gateway: one key for models from every provider",
 	keyName: "AI_GATEWAY_API_KEY",
 	keyUrl: "https://vercel.com/ai-gateway",
@@ -44,6 +47,7 @@ export const PROVIDERS: ModelProvider[] = [
 	GATEWAY,
 	{
 		id: "openai",
+		name: "OpenAI",
 		label: "OpenAI, with an OpenAI API key",
 		package: { name: "@ai-sdk/openai", range: "^4", export: "openai" },
 		keyName: "OPENAI_API_KEY",
@@ -57,6 +61,7 @@ export const PROVIDERS: ModelProvider[] = [
 	},
 	{
 		id: "anthropic",
+		name: "Anthropic",
 		label: "Anthropic, with an Anthropic API key",
 		package: { name: "@ai-sdk/anthropic", range: "^4", export: "anthropic" },
 		keyName: "ANTHROPIC_API_KEY",
@@ -70,6 +75,7 @@ export const PROVIDERS: ModelProvider[] = [
 	},
 	{
 		id: "google",
+		name: "Google",
 		label: "Google, with a Gemini API key",
 		package: { name: "@ai-sdk/google", range: "^4", export: "google" },
 		keyName: "GOOGLE_GENERATIVE_AI_API_KEY",

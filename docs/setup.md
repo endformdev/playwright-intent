@@ -15,7 +15,7 @@ npx playwright-intent@latest init
 
 ## What it changes
 
-- Asks where the agent's model comes from: Vercel AI Gateway, or your own OpenAI, Anthropic or Google key. It suggests the first one whose key it finds in the environment or `.env`. See [Choosing a provider](#choosing-a-provider).
+- Asks where the agent's model comes from: Vercel AI Gateway, or your own OpenAI, Anthropic or Google key. It marks the ones whose key it finds in the environment or `.env`. See [Choosing a provider](#choosing-a-provider).
 - Installs `playwright-intent`, and the provider's AI SDK package if you chose one.
 - Adds the intent options to `playwright.config.ts`, passes them to `use.intent` and to the reporter, and loads `.env` from the config's folder with Node's `process.loadEnvFile`. The rest of the config stays as it is.
 - Switches every import of `test` from `@playwright/test` to `playwright-intent`. `playwright-intent` re-exports everything from Playwright, so tests that don't call `ai.do` work as before.
@@ -34,7 +34,7 @@ It reads the config and tests with the parser Playwright itself uses. If that ca
 | `anthropic` | `model: anthropic("claude-opus-5-5")`     | `ANTHROPIC_API_KEY`            |
 | `google`    | `model: google("gemini-3.1-pro-preview")` | `GOOGLE_GENERATIVE_AI_API_KEY` |
 
-In a terminal, it asks which provider and which model to use. For the others, like Amazon Bedrock, Azure OpenAI, OpenRouter or a self-hosted model, choose any provider, then change `model` by hand as [Models](models.md) shows.
+In a terminal, it asks which provider and which model to use. For the others, like Amazon Bedrock, Azure OpenAI, OpenRouter or a self-hosted model, choose `gateway`, which installs no provider package, then change `model` by hand as [Models](models.md) shows.
 
 When the config already has intent options, `init` leaves the model alone, and only checks the key for it.
 

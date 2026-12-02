@@ -83,6 +83,25 @@ test("a reply without a tool call is asked to continue", async () => {
 	]);
 });
 
+test("a reply without a tool call keeps the turns before it", async () => {
+	const model = mockModel([
+		[call("run", { code: "await page.click('a')" })],
+		[{ type: "text", text: "Done." }],
+		[finish("code")],
+	]);
+	const session = fakeSession();
+
+	const outcome = await createAiSdkAgent(model).generate(TASK, session);
+
+	expect(outcome).toMatchObject({ status: "solved", code: "code" });
+	expect(session.runs).toEqual(["await page.click('a')"]);
+	// The click really happened, so the model still has to know about it.
+	const prompt = JSON.stringify(model.doGenerateCalls[2]?.prompt);
+	expect(prompt).toContain("await page.click('a')");
+	expect(prompt).toContain(LOOP_TEXT.noToolCall);
+	expect(outcome.transcript).toContain("--- 3 turns");
+});
+
 test("turns across reminders count toward the limit", async () => {
 	const model = mockModel([
 		[{ type: "text", text: "Done." }],

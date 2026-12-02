@@ -345,7 +345,7 @@ async function chooseModel(
 	const model =
 		options.model ??
 		(await prompts.text(
-			`Which ${provider.id === "gateway" ? "Vercel AI Gateway" : provider.label.split(",")[0]} model should write steps?`,
+			`Which ${provider.name} model should write steps?`,
 			provider.defaultModel,
 		));
 	return { provider, model };

@@ -79,7 +79,6 @@ async function runAgent(
 	const {
 		APICallError,
 		generateText,
-		isStepCount,
 		jsonSchema,
 		ToolChoiceViolationError,
 		tool,
@@ -172,10 +171,12 @@ async function runAgent(
 		);
 
 	try {
-		// Each pass ends when the agent calls an end tool, answers without a
-		// tool, or runs out of turns. Only a lone end tool ends the task.
+		// Each turn is one model call that runs the tools it asks for, with the
+		// conversation carried over. Only a lone end tool ends the task.
 		let toolChoice = toolChoiceFor(model);
 		while (turns < run.maxTurns) {
+			turns += 1;
+			failedRunThisTurn = false;
 			let result: Awaited<ReturnType<typeof generateText<ToolSet>>>;
 			try {
 				result = await Promise.race([
@@ -185,14 +186,10 @@ async function runAgent(
 						messages,
 						tools,
 						toolChoice,
-						stopWhen: isStepCount(run.maxTurns - turns),
 						abortSignal: timeout,
 						providerOptions: ONE_TOOL_CALL_PER_TURN,
 						// Every call acts on the same live page.
 						toolCallConcurrency: 1,
-						onStepStart: () => {
-							failedRunThisTurn = false;
-						},
 					}),
 					timedOut,
 				]);
@@ -201,17 +198,15 @@ async function runAgent(
 				// Some OpenAI-compatible servers ignore the tool choice. Stop
 				// forcing it, and ask instead.
 				toolChoice = "auto";
-				turns += 1;
 				transcript.push("--- answered without a tool");
 				messages.push({ role: "user", content: LOOP_TEXT.noToolCall });
 				continue;
 			}
-			turns += result.steps.length;
-			inputTokens += result.totalUsage.inputTokens ?? 0;
-			outputTokens += result.totalUsage.outputTokens ?? 0;
+			inputTokens += result.usage.inputTokens ?? 0;
+			outputTokens += result.usage.outputTokens ?? 0;
 			messages.push(...result.response.messages);
 
-			const calls = result.steps.at(-1)?.toolCalls ?? [];
+			const calls = result.toolCalls;
 			const ends = calls.filter(({ toolName }) => toolName in run.endTools);
 			const [call] = ends;
 			if (call && calls.length === 1) {
@@ -330,8 +325,9 @@ async function diagnose(
 }
 
 /**
- * Claude models don't take a forced tool choice, and the AI SDK warns on every
- * call when it falls back. `runAgent` asks again when a turn has no tool call.
+ * Newer Claude models reject a forced tool choice, and the AI SDK warns on
+ * every call when it falls back to `auto` for them. So every Claude model gets
+ * `auto`, and `runAgent` asks again when a turn has no tool call.
  */
 function toolChoiceFor(model: LanguageModel): "required" | "auto" {
 	const id = typeof model === "string" ? model : model.modelId;
@@ -341,17 +337,13 @@ function toolChoiceFor(model: LanguageModel): "required" | "auto" {
 /** Where the key comes from, for the providers `init` sets up. */
 function keyFor(model: LanguageModel): string {
 	if (typeof model === "string") return "AI_GATEWAY_API_KEY";
-	const provider = model.provider.split(".")[0];
-	switch (provider) {
-		case "gateway":
-			return "AI_GATEWAY_API_KEY";
-		case "openai":
-			return "OPENAI_API_KEY";
-		case "anthropic":
-			return "ANTHROPIC_API_KEY";
-		case "google":
-			return "GOOGLE_GENERATIVE_AI_API_KEY";
-		default:
-			return `the key for the ${provider} provider`;
+	const { provider } = model;
+	if (provider === "gateway") return "AI_GATEWAY_API_KEY";
+	if (provider.startsWith("openai.")) return "OPENAI_API_KEY";
+	if (provider.startsWith("anthropic.")) return "ANTHROPIC_API_KEY";
+	// Not `google.vertex`, which reads other credentials.
+	if (provider.startsWith("google.generative-ai")) {
+		return "GOOGLE_GENERATIVE_AI_API_KEY";
 	}
+	return `the credentials for the ${provider} provider`;
 }
