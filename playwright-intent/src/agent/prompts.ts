@@ -164,7 +164,7 @@ export interface ToolText {
 export const TOOL_TEXT = {
 	run: {
 		description:
-			"Runs Playwright statements on the live page. Actions really happen, so never repeat one that worked.",
+			"Runs Playwright statements on the live page. Actions really happen, so never repeat one that worked. Several calls in one turn run one at a time, in order, and the rest are skipped once one fails.",
 		schema: RUN_SCHEMA,
 	},
 	look: {
@@ -197,6 +197,16 @@ export const TOOL_TEXT = {
 		schema: REASON_SCHEMA,
 	},
 } satisfies Record<string, ToolText>;
+
+/** What the agent is told when a turn can't end the task. */
+export const LOOP_TEXT = {
+	endWithOtherCalls:
+		"Ignored, because it came with other tool calls. Check their results, then end with a call on its own.",
+	noToolCall:
+		"Continue with a tool call. Every reply has to call a tool, and the task only ends with one of the tools that end it.",
+	skippedAfterFailure:
+		"Not run, because an earlier `run` in this turn failed. Check that result, then decide what to run next.",
+};
 
 /** Only the latest output matters, and pages can log a lot. */
 const MAX_CONSOLE_LINES = 20;

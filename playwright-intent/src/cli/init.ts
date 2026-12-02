@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { version } from "../../package.json";
-import { configSnippet, DEFAULT_MODEL, editConfig } from "./config-edit";
-import { checkIgnores, checkKey, KEY_NAME, KEY_URL, readKey } from "./env-file";
+import { configSnippet, editConfig } from "./config-edit";
+import { checkIgnores, readEnv } from "./env-file";
 import { type FileChange, writeChange } from "./file-change";
 import {
 	atLeast,
@@ -17,6 +17,13 @@ import {
 	vscodeTip,
 } from "./project";
 import { InitStop, type Prompts } from "./prompts";
+import {
+	findProvider,
+	inferProvider,
+	type ModelChoice,
+	type ModelProvider,
+	PROVIDERS,
+} from "./providers";
 import { isEsm, loadParser, type Parse } from "./source";
 import { findPlaywrightImports, scanTestImports } from "./test-imports";
 
@@ -24,7 +31,9 @@ export interface InitOptions {
 	cwd: string;
 	/** The Playwright config to set up, when there's more than one. */
 	config?: string;
-	/** The AI Gateway model to write, when the config has no intent options. */
+	/** The provider's id, when the config has no intent options. */
+	provider?: string;
+	/** The model in the provider's own naming, when the config has none. */
 	model?: string;
 	install: boolean;
 	rewrite: boolean;
@@ -74,18 +83,21 @@ export async function init(options: InitOptions): Promise<number> {
 		);
 	}
 
+	const env = await readEnv(project.directory);
 	const parse = loadParser(project.directory);
-	let model = options.model ?? DEFAULT_MODEL;
 	const changes: FileChange[] = [];
-	let gatewayModel: string | undefined = model;
+	let model: ModelChoice | undefined;
+	let wroteModel = false;
 	if (parse) {
-		const edits = await editProject(options, project, parse);
+		const edits = await editProject(options, project, parse, env);
 		changes.push(...edits.changes);
 		left.push(...edits.left);
 		notes.push(...edits.notes);
-		gatewayModel = edits.gatewayModel;
 		model = edits.model;
+		wroteModel = edits.wroteModel;
 	} else {
+		model = await chooseModel(options, env);
+		wroteModel = true;
 		const files = await findPlaywrightImports(project.packageDirectory, [
 			config,
 		]);
@@ -99,17 +111,26 @@ export async function init(options: InitOptions): Promise<number> {
 		}
 	}
 
+	const providerPackage = wroteModel ? model?.provider.package : undefined;
+	if (providerPackage && !declares(project.manifest, providerPackage.name)) {
+		packages.push(`${providerPackage.name}@${providerPackage.range}`);
+	}
+
 	const envFile = path.join(project.directory, ".env");
-	const key = gatewayModel ? await readKey(project.directory) : undefined;
-	let keyWorks = false;
-	if (gatewayModel && key) {
-		const problem = await checkKey(key, gatewayModel);
-		if (problem) left.push(problem);
-		else keyWorks = true;
-	} else if (gatewayModel) {
-		left.push(
-			`Add ${KEY_NAME} to ${relative(envFile)}, or set it in your environment. Get a key at ${KEY_URL}.`,
-		);
+	let keyWorks: string | undefined;
+	if (model) {
+		const { keyName, keyUrl } = model.provider;
+		const key = env[keyName];
+		const problem = key ? await model.provider.check(key, model.model) : null;
+		if (problem === undefined) {
+			keyWorks = `${keyName} works with ${model.model}.`;
+		} else if (problem) {
+			left.push(problem);
+		} else {
+			left.push(
+				`Add ${keyName} to ${relative(envFile)}, or set it in your environment. Get a key at ${keyUrl}.`,
+			);
+		}
 	}
 
 	const ignores = await checkIgnores(project.directory);
@@ -156,7 +177,7 @@ export async function init(options: InitOptions): Promise<number> {
 		changes,
 		needsInstall: install !== null,
 		installed: installed ? packages : [],
-		keyWorks: keyWorks ? gatewayModel : undefined,
+		keyWorks,
 		left,
 		notes,
 		cwd,
@@ -168,8 +189,10 @@ interface ProjectEdits {
 	changes: FileChange[];
 	left: string[];
 	notes: string[];
-	model: string;
-	gatewayModel?: string;
+	/** The model the config ends up with, when `init` knows its provider. */
+	model?: ModelChoice;
+	/** Whether the model was written now, rather than already in the config. */
+	wroteModel: boolean;
 }
 
 /** The config and import changes, which need Playwright's parser. */
@@ -177,6 +200,7 @@ async function editProject(
 	options: InitOptions,
 	project: Project,
 	parse: Parse,
+	env: Record<string, string | undefined>,
 ): Promise<ProjectEdits> {
 	const { cwd, prompts } = options;
 	const relative = (file: string) => path.relative(cwd, file) || ".";
@@ -186,19 +210,21 @@ async function editProject(
 
 	const code = await fs.readFile(config, "utf8");
 	const esm = await isEsm(config);
-	let model = options.model ?? DEFAULT_MODEL;
-	let configEdit = editConfig({ code, file: config, parse, esm, model });
-	if (
-		configEdit.added.includes("intent options") &&
-		prompts &&
-		!options.model
-	) {
-		const chosen = await prompts.text(
-			"Which Vercel AI Gateway model should write steps?",
-			DEFAULT_MODEL,
-		);
-		if (chosen !== model) {
-			model = chosen;
+	const fallback = defaultChoice(options, env);
+	let configEdit = editConfig({
+		code,
+		file: config,
+		parse,
+		esm,
+		model: fallback,
+	});
+	const wroteModel = configEdit.added.includes("intent options");
+	if (wroteModel) {
+		const model = await chooseModel(options, env);
+		if (
+			model.provider !== fallback.provider ||
+			model.model !== fallback.model
+		) {
 			configEdit = editConfig({ code, file: config, parse, esm, model });
 		}
 	}
@@ -278,9 +304,62 @@ async function editProject(
 		changes,
 		left,
 		notes,
-		model,
-		gatewayModel: configEdit.gatewayModel,
+		model: configEdit.model,
+		wroteModel,
 	};
+}
+
+/** The model from the options, or what the environment suggests. */
+function defaultChoice(
+	options: InitOptions,
+	env: Record<string, string | undefined>,
+): ModelChoice {
+	const provider = options.provider
+		? namedProvider(options.provider)
+		: inferProvider(env);
+	return { provider, model: options.model ?? provider.defaultModel };
+}
+
+/** Asks for whatever the options leave open, when there's someone to ask. */
+async function chooseModel(
+	options: InitOptions,
+	env: Record<string, string | undefined>,
+): Promise<ModelChoice> {
+	const choice = defaultChoice(options, env);
+	const { prompts } = options;
+	if (!prompts) return choice;
+
+	let { provider } = choice;
+	if (!options.provider) {
+		const labels = PROVIDERS.map((option) =>
+			env[option.keyName]
+				? `${option.label} (found ${option.keyName})`
+				: option.label,
+		);
+		const chosen = await prompts.select(
+			"Which provider should the agent use to write steps? Others can be set up by hand, see https://endform.dev/docs/intent/models",
+			labels,
+		);
+		provider = PROVIDERS[labels.indexOf(chosen)] ?? provider;
+	}
+	const model =
+		options.model ??
+		(await prompts.text(
+			`Which ${provider.name} model should write steps?`,
+			provider.defaultModel,
+		));
+	return { provider, model };
+}
+
+function namedProvider(id: string): ModelProvider {
+	const provider = findProvider(id);
+	if (!provider) {
+		const ids = PROVIDERS.map((option) => option.id).join(", ");
+		throw new InitStop(
+			`There's no provider called ${id}. Use one of ${ids}, or set up another AI SDK provider by hand: https://endform.dev/docs/intent/models`,
+		);
+	}
+	return provider;
 }
 
 async function chooseConfig(options: InitOptions): Promise<string> {
@@ -352,6 +431,7 @@ interface Summary {
 	changes: FileChange[];
 	needsInstall: boolean;
 	installed: string[];
+	/** Says which key works with which model. */
 	keyWorks?: string;
 	left: string[];
 	notes: string[];
@@ -379,9 +459,7 @@ function printSummary(summary: Summary): void {
 	if (summary.installed.length > 0) {
 		print(`\nInstalled ${summary.installed.join(", ")}.`);
 	}
-	if (summary.keyWorks) {
-		print(`\n${KEY_NAME} works with ${summary.keyWorks}.`);
-	}
+	if (summary.keyWorks) print(`\n${summary.keyWorks}`);
 	for (const note of summary.notes) print(`\n${note}`);
 	printList("Left for you", summary.left);
 

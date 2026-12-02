@@ -4,16 +4,15 @@ import path from "node:path";
 import { parseEnv } from "node:util";
 import type { FileChange } from "./file-change";
 
-export const KEY_NAME = "AI_GATEWAY_API_KEY";
-export const KEY_URL = "https://vercel.com/ai-gateway";
-
-/** The AI Gateway key from the environment, or from `.env` beside the config. */
-export async function readKey(directory: string): Promise<string | undefined> {
-	if (process.env[KEY_NAME]) return process.env[KEY_NAME];
+/** The environment, with `.env` beside the config filling in what's unset. */
+export async function readEnv(
+	directory: string,
+): Promise<Record<string, string | undefined>> {
 	const env = await fs
 		.readFile(path.join(directory, ".env"), "utf8")
 		.catch(() => "");
-	return parseEnv(env)[KEY_NAME] || undefined;
+	const set = Object.entries(process.env).filter(([, value]) => value);
+	return { ...parseEnv(env), ...Object.fromEntries(set) };
 }
 
 export interface IgnoreCheck {
@@ -53,44 +52,4 @@ function gitIgnores(directory: string, file: string): boolean | undefined {
 	if (result.status === 0) return true;
 	if (result.status === 1) return false;
 	return undefined;
-}
-
-/**
- * Checks the key, and that the model exists, without generating anything.
- * Returns what's wrong, if anything.
- */
-export async function checkKey(
-	key: string,
-	model: string,
-): Promise<string | undefined> {
-	const { createGateway } = await import("ai");
-	const gateway = createGateway({ apiKey: key });
-	try {
-		await withTimeout(gateway.getCredits(), 15_000);
-	} catch (error) {
-		return `Vercel AI Gateway didn't accept ${KEY_NAME}: ${errorMessage(error)}. Check the key at ${KEY_URL}.`;
-	}
-	try {
-		const { models } = await withTimeout(gateway.getAvailableModels(), 15_000);
-		if (!models.some((available) => available.id === model)) {
-			return `Vercel AI Gateway has no model called ${model}. Pick one from ${KEY_URL}/models, and set it as model in the config.`;
-		}
-	} catch {
-		// The key works, which is what matters. The model shows up on first use.
-	}
-	return undefined;
-}
-
-function withTimeout<T>(promise: Promise<T>, milliseconds: number): Promise<T> {
-	return Promise.race([
-		promise,
-		new Promise<never>((_, reject) =>
-			setTimeout(() => reject(new Error("timed out")), milliseconds).unref(),
-		),
-	]);
-}
-
-function errorMessage(error: unknown): string {
-	const message = error instanceof Error ? error.message : String(error);
-	return message.split("\n")[0]?.replace(/\.$/, "") ?? message;
 }

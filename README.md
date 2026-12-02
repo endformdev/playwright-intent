@@ -69,13 +69,15 @@ export default defineConfig<IntentUseOptions>({
 });
 ```
 
-Write a step with `ai.do`, and run your tests as usual, with `AI_GATEWAY_API_KEY` in `.env` or a provider's model in `model`. Then commit the new `.intent` folder.
+`init` asks where the model comes from: Vercel AI Gateway, which takes one key for models from every provider, or your own OpenAI, Anthropic or Google key. Bedrock, Azure, Vertex AI, OpenRouter and self-hosted models are set up by hand, as [Models](docs/models.md) shows.
+
+Add the provider's key to `.env`, like `AI_GATEWAY_API_KEY`. Then write a step with `ai.do`, run your tests as usual, and commit the new `.intent` folder.
 
 ## Documentation
 
 - [Setup](docs/setup.md): what `playwright-intent init` changes, and running it from an agent
 - [Configuration](docs/configuration.md): the options in `playwright.config.ts`
-- [Models](docs/models.md): choosing a model and provider
+- [Models](docs/models.md): where the model comes from, what it needs, and keys in CI
 - [Stores and updates](docs/stores-and-updates.md): where steps live, regenerating them in CI and sharing them through a remote store
 - [Prompts](docs/prompts.md): teaching the agent about your app
 - [Editor support](docs/editor-support.md): the VS Code extension

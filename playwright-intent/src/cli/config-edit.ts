@@ -12,8 +12,12 @@ import {
 	TextEdits,
 	walk,
 } from "./source";
-
-export const DEFAULT_MODEL = "openai/gpt-6-luna";
+import {
+	GATEWAY,
+	type ModelChoice,
+	type ModelProvider,
+	providerForPackage,
+} from "./providers";
 
 export interface ConfigEditInput {
 	code: string;
@@ -21,8 +25,8 @@ export interface ConfigEditInput {
 	parse: Parse;
 	/** Whether Playwright loads the config as ESM, which decides its dirname. */
 	esm: boolean;
-	/** The AI Gateway model to write, when the config has no intent options. */
-	model: string;
+	/** The model to write, when the config has no intent options. */
+	model: ModelChoice;
 }
 
 export interface ConfigEdit {
@@ -31,8 +35,11 @@ export interface ConfigEdit {
 	added: string[];
 	/** Steps that couldn't be made safely, each with what to write. */
 	manual: string[];
-	/** The AI Gateway model the config ends up with, when it's a string. */
-	gatewayModel?: string;
+	/**
+	 * The model the config ends up with, when it's a Gateway string or a model
+	 * from a provider `init` knows.
+	 */
+	model?: ModelChoice;
 }
 
 interface ConfigTarget {
@@ -62,7 +69,7 @@ export function editConfig(input: ConfigEditInput): ConfigEdit {
 			code,
 			added: [],
 			manual: [handEditMessage(file, input.model, "can't be parsed")],
-			gatewayModel: input.model,
+			model: input.model,
 		};
 	}
 	const style = detectStyle(code, ast);
@@ -87,7 +94,7 @@ export function editConfig(input: ConfigEditInput): ConfigEdit {
 					"doesn't export an object it can find",
 				),
 			],
-			gatewayModel: input.model,
+			model: input.model,
 		};
 	}
 
@@ -110,9 +117,39 @@ export function editConfig(input: ConfigEditInput): ConfigEdit {
 				? `const { allow, fileStore, refuse } = require(${q("playwright-intent/file-store")})${semi}`
 				: `import { allow, fileStore, refuse } from ${q("playwright-intent/file-store")}${semi}`,
 		);
+		const { package: providerPackage } = input.model.provider;
+		let modelCode = q(input.model.model);
+		if (providerPackage) {
+			const existing = moduleExport(
+				body,
+				providerPackage.name,
+				providerPackage.export,
+			);
+			const local =
+				existing ??
+				freshName(
+					providerPackage.export,
+					`${providerPackage.export}Provider`,
+					bound,
+				);
+			if (!existing) {
+				const specifier =
+					local === providerPackage.export
+						? local
+						: requireSyntax
+							? `${providerPackage.export}: ${local}`
+							: `${providerPackage.export} as ${local}`;
+				importLines.push(
+					requireSyntax
+						? `const { ${specifier} } = require(${q(providerPackage.name)})${semi}`
+						: `import { ${specifier} } from ${q(providerPackage.name)}${semi}`,
+				);
+			}
+			modelCode = `${local}(${modelCode})`;
+		}
 		edits.insertBefore(
 			statementStart(code, target.statement),
-			`${declaration(newName, input.model, typed, style)}\n\n`,
+			`${declaration(newName, modelCode, typed, style)}\n\n`,
 		);
 
 		const useEntry = newName === "intent" ? "intent" : `intent: ${newName}`;
@@ -261,16 +298,23 @@ export function editConfig(input: ConfigEditInput): ConfigEdit {
 		code: edits.toString(),
 		added,
 		manual,
-		gatewayModel: existingOptions
-			? findGatewayModel(body, existingOptions)
+		model: existingOptions
+			? findConfiguredModel(body, existingOptions)
 			: input.model,
 	};
 }
 
 /** The README's config, for configs that can't be edited. */
-export function configSnippet(model: string): string {
+export function configSnippet(choice: ModelChoice): string {
+	const { package: providerPackage } = choice.provider;
+	const modelCode = providerPackage
+		? `${providerPackage.export}("${choice.model}")`
+		: `"${choice.model}"`;
+	const providerImport = providerPackage
+		? `\nimport { ${providerPackage.export} } from "${providerPackage.name}";`
+		: "";
 	return `import fs from "node:fs";
-import path from "node:path";
+import path from "node:path";${providerImport}
 import type { IntentOptions, IntentUseOptions } from "playwright-intent";
 import { allow, fileStore, refuse } from "playwright-intent/file-store";
 
@@ -278,7 +322,7 @@ const envFile = path.join(import.meta.dirname, ".env"); // __dirname in CommonJS
 if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
 
 const intent = {
-	model: "${model}",
+	model: ${modelCode},
 	store: fileStore({ updates: { local: allow(), ci: refuse() } }),
 } satisfies IntentOptions;
 
@@ -288,13 +332,14 @@ export default defineConfig<IntentUseOptions>({
 });`;
 }
 
-function handEditMessage(file: string, model: string, problem: string) {
+function handEditMessage(file: string, model: ModelChoice, problem: string) {
 	return `${fileName(file)} ${problem}, so add the intent options by hand:\n\n${configSnippet(model)}`;
 }
 
+/** `modelCode` is the model's expression, already quoted if it's a string. */
 function declaration(
 	name: string,
-	model: string,
+	modelCode: string,
 	typed: boolean,
 	style: CodeStyle,
 ): string {
@@ -302,7 +347,7 @@ function declaration(
 	const semi = style.semi ? ";" : "";
 	const lines = [
 		`const ${name} = {`,
-		`${i}model: ${quoted(model, style)},`,
+		`${i}model: ${modelCode},`,
 		`${i}store: fileStore({ updates: { local: allow(), ci: refuse() } }),`,
 		`}${typed ? " satisfies IntentOptions" : ""}${semi}`,
 	];
@@ -724,10 +769,10 @@ function containsRequire(node: Node | null | undefined): boolean {
 	return found;
 }
 
-function findGatewayModel(
+function findConfiguredModel(
 	body: Node[],
 	existingOptions: Node,
-): string | undefined {
+): ModelChoice | undefined {
 	if (existingOptions.type !== "ObjectProperty") return undefined;
 	const value = unwrapExpression(existingOptions.value);
 	const optionsObject =
@@ -744,12 +789,67 @@ function findGatewayModel(
 	if (!optionsObject) return undefined;
 	const modelProperty = findProperty(optionsObject, "model");
 	if (modelProperty?.type !== "ObjectProperty") return undefined;
-	const modelValue = unwrapExpression(modelProperty.value);
-	if (modelValue.type === "StringLiteral") return modelValue.value;
+	let modelValue = unwrapExpression(modelProperty.value);
 	if (modelValue.type === "Identifier") {
 		const binding = findVariable(body, modelValue.name);
-		const init = binding ? unwrapExpression(binding.init) : undefined;
-		if (init?.type === "StringLiteral") return init.value;
+		if (!binding) return undefined;
+		modelValue = unwrapExpression(binding.init);
+	}
+	if (modelValue.type === "StringLiteral") {
+		return { provider: GATEWAY, model: modelValue.value };
+	}
+	// `anthropic("claude-opus-5-5")`, with `anthropic` from its package.
+	const [argument] = (modelValue.arguments ?? []) as Node[];
+	if (
+		modelValue.type !== "CallExpression" ||
+		modelValue.callee.type !== "Identifier" ||
+		argument?.type !== "StringLiteral"
+	) {
+		return undefined;
+	}
+	const provider = importedProvider(body, modelValue.callee.name);
+	return provider ? { provider, model: argument.value } : undefined;
+}
+
+/** The provider whose default instance this name is imported as. */
+function importedProvider(
+	body: Node[],
+	name: string,
+): ModelProvider | undefined {
+	for (const statement of body) {
+		if (statement.type === "ImportDeclaration") {
+			const provider = providerForPackage(statement.source.value);
+			const imported = (statement.specifiers as Node[]).some(
+				(specifier) =>
+					specifier.type === "ImportSpecifier" &&
+					specifier.local.name === name &&
+					specifier.imported.name === provider?.package?.export,
+			);
+			if (provider && imported) return provider;
+		}
+	}
+	return undefined;
+}
+
+/** The local name of a named import of `exported` from `module`, if any. */
+function moduleExport(
+	body: Node[],
+	module: string,
+	exported: string,
+): string | undefined {
+	for (const statement of body) {
+		if (
+			statement.type === "ImportDeclaration" &&
+			statement.importKind !== "type" &&
+			statement.source.value === module
+		) {
+			const specifier = (statement.specifiers as Node[]).find(
+				(specifier) =>
+					specifier.type === "ImportSpecifier" &&
+					specifier.imported.name === exported,
+			);
+			if (specifier) return specifier.local.name;
+		}
 	}
 	return undefined;
 }
