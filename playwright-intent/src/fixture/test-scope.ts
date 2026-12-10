@@ -8,8 +8,9 @@ import {
 	DEFAULT_LIMITS,
 	type IntentLimits,
 	type IntentMode,
+	type IntentModeSource,
 	type IntentOptions,
-	resolveIntentMode,
+	resolveIntentModeWithSource,
 } from "../options";
 import type { RunningStep } from "../step/handle-failure";
 import { configDirectory, INTENT_DIRECTORY } from "../step/step-path";
@@ -24,6 +25,7 @@ const REPLAY_UPDATES: StepUpdates = {
 /** Everything the steps of one test attempt share. */
 export interface TestScope {
 	mode: IntentMode;
+	modeSource: IntentModeSource;
 	/** Null without a model, in replay mode, and when the store refuses every change. */
 	agent: IntentAgent | null;
 	store: IntentStore;
@@ -60,7 +62,10 @@ export function createTestScope(
 	session: SessionOptions,
 ): TestScope {
 	assertIntentOptions(options);
-	const mode = resolveIntentMode(options.mode, process.env);
+	const { mode, source: modeSource } = resolveIntentModeWithSource(
+		options.mode,
+		process.env,
+	);
 	const root = configDirectory(testInfo.config);
 	const updates =
 		mode === "replay" ? REPLAY_UPDATES : options.store.updates(process.env);
@@ -70,6 +75,7 @@ export function createTestScope(
 
 	return {
 		mode,
+		modeSource,
 		agent: updates.refused
 			? null
 			: (options.agent ??

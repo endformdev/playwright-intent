@@ -84,6 +84,35 @@ export default defineConfig<IntentUseOptions>({
 	use: { intent },
 });`;
 
+export type IntentModeSource = "env" | "option" | "default";
+
+/**
+ * Resolves the effective execution mode along with where it came from.
+ */
+export function resolveIntentModeWithSource(
+	optionMode?: IntentMode,
+	env: NodeJS.ProcessEnv = process.env,
+): { mode: IntentMode; source: IntentModeSource } {
+	const rawEnv = env[INTENT_MODE_ENV]?.trim();
+	if (rawEnv) {
+		if (rawEnv === "auto" || rawEnv === "replay") {
+			return { mode: rawEnv, source: "env" };
+		}
+		throw new IntentConfigError(
+			`Invalid ${INTENT_MODE_ENV}="${rawEnv}". Expected "auto" or "replay".`,
+		);
+	}
+	if (optionMode !== undefined) {
+		if (optionMode === "auto" || optionMode === "replay") {
+			return { mode: optionMode, source: "option" };
+		}
+		throw new IntentConfigError(
+			`Invalid use.intent.mode="${String(optionMode)}". Expected "auto" or "replay".`,
+		);
+	}
+	return { mode: "auto", source: "default" };
+}
+
 /**
  * Resolves the effective execution mode from `PLAYWRIGHT_INTENT_MODE` (takes
  * precedence) and `use.intent.mode`, defaulting to `"auto"`.
@@ -92,24 +121,7 @@ export function resolveIntentMode(
 	optionMode?: IntentMode,
 	env: NodeJS.ProcessEnv = process.env,
 ): IntentMode {
-	const rawEnv = env[INTENT_MODE_ENV]?.trim();
-	if (rawEnv) {
-		if (rawEnv === "auto" || rawEnv === "replay") {
-			return rawEnv;
-		}
-		throw new IntentConfigError(
-			`Invalid ${INTENT_MODE_ENV}="${rawEnv}". Expected "auto" or "replay".`,
-		);
-	}
-	if (optionMode !== undefined) {
-		if (optionMode === "auto" || optionMode === "replay") {
-			return optionMode;
-		}
-		throw new IntentConfigError(
-			`Invalid use.intent.mode="${String(optionMode)}". Expected "auto" or "replay".`,
-		);
-	}
-	return "auto";
+	return resolveIntentModeWithSource(optionMode, env).mode;
 }
 
 /** `use` is partial in Playwright's types, so `intent` can be left out. */
@@ -129,5 +141,4 @@ export function assertIntentOptions(
 				"be combined with use.intent.agent.",
 		);
 	}
-	resolveIntentMode(options.mode, process.env);
 }

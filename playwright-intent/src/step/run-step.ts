@@ -172,8 +172,12 @@ async function generateStep(
 	line: number | undefined,
 ): Promise<string> {
 	if (scope.mode === "replay") {
+		const origin =
+			scope.modeSource === "env"
+				? `${INTENT_MODE_ENV}=replay`
+				: 'use.intent.mode="replay"';
 		throw new IntentChangeRejectedError(
-			`Replay mode (${INTENT_MODE_ENV}=replay) refused to generate missing step "${intent}" at .intent/${key}. ` +
+			`Replay mode (${origin}) refused to generate missing step "${intent}" at .intent/${key}. ` +
 				"Run without replay mode to generate and save it first.",
 		);
 	}

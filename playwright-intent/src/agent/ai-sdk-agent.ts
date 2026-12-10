@@ -143,11 +143,10 @@ async function runAgent(
 		let toolChoice = toolChoiceFor(model);
 		while (turns < run.maxTurns) {
 			turns += 1;
-			let result: Awaited<ReturnType<typeof generateText<ToolSet>>>;
-			try {
-				result = await withOtelSpan(
-					"Model thinking",
-					async (span) => {
+			const result = await withOtelSpan(
+				"Model thinking",
+				async (span) => {
+					try {
 						const modelResult = await Promise.race([
 							generateText({
 								model,
@@ -162,19 +161,26 @@ async function runAgent(
 						]);
 						recordModelTurnSpan(span, modelResult);
 						return modelResult;
+					} catch (error) {
+						if (!ToolChoiceViolationError.isInstance(error)) throw error;
+						span.setAttribute(
+							"agent.decision",
+							"no tool call (tool choice fallback)",
+						);
+						return null;
+					}
+				},
+				{
+					kind: "client",
+					captureFetch: false,
+					attributes: {
+						"agent.name": run.agentName,
+						"agent.turn": turns,
+						"ai.model": modelId,
 					},
-					{
-						kind: "client",
-						captureFetch: false,
-						attributes: {
-							"agent.name": run.agentName,
-							"agent.turn": turns,
-							"ai.model": modelId,
-						},
-					},
-				);
-			} catch (error) {
-				if (!ToolChoiceViolationError.isInstance(error)) throw error;
+				},
+			);
+			if (!result) {
 				// Some OpenAI-compatible servers ignore the tool choice. Stop
 				// forcing it, and ask instead.
 				toolChoice = "auto";
@@ -187,7 +193,12 @@ async function runAgent(
 			messages.push(...result.response.messages);
 
 			const calls = result.toolCalls;
-			const ends = calls.filter(({ toolName }) => toolName in run.endTools);
+			// Invalid calls (unknown tool name or malformed input) are already
+			// answered with a tool-error in result.response.messages by the AI SDK.
+			const validCalls = calls.filter((call) => !call.invalid);
+			const ends = validCalls.filter(
+				({ toolName }) => toolName in run.endTools,
+			);
 			const [endCall] = ends;
 			if (endCall && calls.length === 1) {
 				usage();
@@ -211,6 +222,7 @@ async function runAgent(
 			let failedRunThisTurn = false;
 			const toolResults: ToolResultPart[] = [];
 			for (const call of calls) {
+				if (call.invalid) continue;
 				if (call.toolName === "run") {
 					const { code } = call.input as { code: string };
 					if (failedRunThisTurn) {
@@ -225,43 +237,73 @@ async function runAgent(
 					}
 					// Stays set if `run` itself throws.
 					failedRunThisTurn = true;
-					const runResult = await Promise.race([session.run(code), timedOut]);
-					failedRunThisTurn = !runResult.ok;
-					const output = formatRunResult(runResult);
-					transcript.push(`--- run\n${code}\n--- result\n${output}`);
-					toolResults.push({
-						type: "tool-result",
-						toolCallId: call.toolCallId,
-						toolName: call.toolName,
-						output: { type: "text", value: output },
-					});
+					try {
+						const runResult = await Promise.race([session.run(code), timedOut]);
+						failedRunThisTurn = !runResult.ok;
+						const output = formatRunResult(runResult);
+						transcript.push(`--- run\n${code}\n--- result\n${output}`);
+						toolResults.push({
+							type: "tool-result",
+							toolCallId: call.toolCallId,
+							toolName: call.toolName,
+							output: { type: "text", value: output },
+						});
+					} catch (error) {
+						if (timeout.aborted) throw error;
+						const message =
+							error instanceof Error ? error.message : String(error);
+						transcript.push(`--- run\n${code}\n--- error\n${message}`);
+						toolResults.push({
+							type: "tool-result",
+							toolCallId: call.toolCallId,
+							toolName: call.toolName,
+							output: { type: "error-text", value: message },
+						});
+					}
 				} else if (call.toolName === "look") {
-					const observation = await Promise.race([session.observe(), timedOut]);
-					transcript.push("--- look");
-					const screenshot = observation.screenshot?.toString("base64") ?? null;
-					toolResults.push({
-						type: "tool-result",
-						toolCallId: call.toolCallId,
-						toolName: call.toolName,
-						output: {
-							type: "content",
-							value: [
-								{ type: "text", text: formatObservation(observation) },
-								...(screenshot
-									? [
-											{
-												type: "file" as const,
-												mediaType: "image/png",
-												data: {
-													type: "data" as const,
-													data: screenshot,
+					try {
+						const observation = await Promise.race([
+							session.observe(),
+							timedOut,
+						]);
+						transcript.push("--- look");
+						const screenshot =
+							observation.screenshot?.toString("base64") ?? null;
+						toolResults.push({
+							type: "tool-result",
+							toolCallId: call.toolCallId,
+							toolName: call.toolName,
+							output: {
+								type: "content",
+								value: [
+									{ type: "text", text: formatObservation(observation) },
+									...(screenshot
+										? [
+												{
+													type: "file" as const,
+													mediaType: "image/png",
+													data: {
+														type: "data" as const,
+														data: screenshot,
+													},
 												},
-											},
-										]
-									: []),
-							],
-						},
-					});
+											]
+										: []),
+								],
+							},
+						});
+					} catch (error) {
+						if (timeout.aborted) throw error;
+						const message =
+							error instanceof Error ? error.message : String(error);
+						transcript.push(`--- look\n--- error\n${message}`);
+						toolResults.push({
+							type: "tool-result",
+							toolCallId: call.toolCallId,
+							toolName: call.toolName,
+							output: { type: "error-text", value: message },
+						});
+					}
 				} else if (call.toolName in run.endTools) {
 					toolResults.push({
 						type: "tool-result",
@@ -278,7 +320,17 @@ async function runAgent(
 					`--- ignored ${ends.map(({ toolName }) => toolName).join(", ")}, called with other tools`,
 				);
 			}
-			messages.push({ role: "tool", content: toolResults });
+			if (toolResults.length > 0) {
+				const last = messages.at(-1);
+				if (last?.role === "tool") {
+					messages[messages.length - 1] = {
+						role: "tool",
+						content: [...last.content, ...toolResults],
+					};
+				} else {
+					messages.push({ role: "tool", content: toolResults });
+				}
+			}
 		}
 		usage();
 		return stop(`The agent didn't finish within ${run.maxTurns} turns.`);

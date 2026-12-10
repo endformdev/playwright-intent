@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
-import type { ChangeRecord } from "playwright-intent";
+import type { ChangeRecord, IntentMode } from "playwright-intent";
 import { WORKSPACES } from "../global-setup";
 import {
 	AGENT_CALLS_FILE,
@@ -59,7 +59,7 @@ export interface RunOptions {
 	/** Sets the test timeout, to reach timeouts quickly. */
 	timeout?: number;
 	/** Sets PLAYWRIGHT_INTENT_MODE for the test run. */
-	mode?: string;
+	mode?: IntentMode;
 }
 
 export interface TestResultSummary {

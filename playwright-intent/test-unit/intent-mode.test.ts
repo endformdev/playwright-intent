@@ -11,6 +11,7 @@ import {
 	resolveIntentMode,
 } from "../src/options";
 import IntentReporter from "../src/reporter/reporter";
+import { REPLAY_ATTACHMENT } from "../src/store/change-record";
 import type { IntentStoreProvider } from "../src/store/store";
 
 const originalModeEnv = process.env[INTENT_MODE_ENV];
@@ -77,6 +78,7 @@ describe("replay mode in createTestScope", () => {
 		);
 
 		expect(scope.mode).toBe("replay");
+		expect(scope.modeSource).toBe("option");
 		expect(scope.agent).toBeNull();
 		expect(scope.updates).toEqual({
 			refused: true,
@@ -102,6 +104,7 @@ describe("replay mode in createTestScope", () => {
 		);
 
 		expect(scope.mode).toBe("replay");
+		expect(scope.modeSource).toBe("env");
 		expect(scope.agent).toBeNull();
 		expect(scope.updates.refused).toBe(true);
 	});
@@ -121,6 +124,55 @@ describe("replay mode in IntentReporter", () => {
 		await reporter.onEnd();
 
 		expect(prepare).toHaveBeenCalledTimes(1);
+		expect(deliver).not.toHaveBeenCalled();
+	});
+
+	test("skips store.deliver when mode: replay is only set under use.intent", async () => {
+		const deliver = vi.fn(async () => {});
+		const store = fakeStore({ deliver });
+		const reporter = new IntentReporter({ store });
+		const config = {
+			configFile: "/tmp/intent-test/playwright.config.ts",
+			rootDir: "/tmp/intent-test",
+			shard: null,
+			projects: [{ use: { intent: { mode: "replay", store } } }],
+		} as unknown as FullConfig;
+
+		reporter.onBegin(config, { allTests: () => [] } as never);
+		await reporter.onEnd();
+
+		expect(deliver).not.toHaveBeenCalled();
+	});
+
+	test("skips store.deliver when merged attempts carry the replay marker without env or use.intent", async () => {
+		const deliver = vi.fn(async () => {});
+		const store = fakeStore({ deliver });
+		const reporter = new IntentReporter({ store });
+		const config = {
+			configFile: "/tmp/intent-test/playwright.config.ts",
+			rootDir: "/tmp/intent-test",
+			shard: null,
+			projects: [{ use: {} }],
+		} as unknown as FullConfig;
+		const suite = {
+			allTests: () => [
+				{
+					titlePath: () => ["checkout.spec.ts", "completes checkout"],
+					results: [
+						{
+							status: "passed",
+							attachments: [
+								{ name: REPLAY_ATTACHMENT, contentType: "text/plain" },
+							],
+						},
+					],
+				},
+			],
+		};
+
+		reporter.onBegin(config, suite as never);
+		await reporter.onEnd();
+
 		expect(deliver).not.toHaveBeenCalled();
 	});
 
