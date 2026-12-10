@@ -72,4 +72,42 @@ flow.describe("replaying steps", () => {
 		expect(run.exitCode).toBe(0);
 		expect(await project.agentCalls()).toHaveLength(6);
 	});
+	flow(
+		"PLAYWRIGHT_INTENT_MODE=replay replays cached steps and refuses missing steps without calling the agent",
+		async ({ project }) => {
+			await project.scriptAgent(checkoutScript());
+			await project.run();
+			const callsAfterGenerating = (await project.agentCalls()).length;
+
+			const replayed = await project.run({ mode: "replay" });
+			expect(replayed.exitCode).toBe(0);
+			expect(await project.agentCalls()).toHaveLength(callsAfterGenerating);
+
+			// Deleting cached steps in replay mode fails cleanly without invoking the agent.
+			await project.clearLocalSteps();
+			const missing = await project.run({ mode: "replay" });
+			expect(missing.exitCode).not.toBe(0);
+			expect(missing.output).toContain(
+				"Replay mode (PLAYWRIGHT_INTENT_MODE=replay) refused to generate missing step",
+			);
+			expect(await project.agentCalls()).toHaveLength(callsAfterGenerating);
+		},
+	);
+
+	flow(
+		"PLAYWRIGHT_INTENT_MODE=replay skips failure diagnosis when a cached step fails",
+		async ({ project }) => {
+			await project.scriptAgent(checkoutScript());
+			await project.run();
+			const callsAfterGenerating = (await project.agentCalls()).length;
+
+			const failed = await project.run({
+				mode: "replay",
+				shop: "renamed-add-link",
+				timeout: 5_000,
+			});
+			expect(failed.exitCode).not.toBe(0);
+			expect(await project.agentCalls()).toHaveLength(callsAfterGenerating);
+		},
+	);
 });

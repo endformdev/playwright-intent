@@ -6,6 +6,9 @@ export const CHANGE_ATTACHMENT = "intent-change";
 /** Attached when a `propose()` attempt passed and the library failed it. */
 export const PASSED_ATTACHMENT = "intent-passed";
 
+/** Attached when an attempt ran in replay mode, so the reporter skips delivery. */
+export const REPLAY_ATTACHMENT = "intent-replay";
+
 export type StepChangeCause = "repair" | "generate" | "regenerate";
 
 /** Everything but `version`, which the worker fills in. */

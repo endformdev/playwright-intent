@@ -9,8 +9,10 @@ import type {
 import { IntentConfigError } from "../errors";
 import {
 	CONFIG_EXAMPLE,
+	type IntentMode,
 	type IntentOptions,
 	type IntentUseOptions,
+	resolveIntentMode,
 } from "../options";
 import { configDirectory, INTENT_DIRECTORY } from "../step/step-path";
 import {
@@ -18,6 +20,7 @@ import {
 	type ChangeRecord,
 	PASSED_ATTACHMENT,
 	parseChangeRecord,
+	REPLAY_ATTACHMENT,
 } from "../store/change-record";
 import type { IntentStoreProvider } from "../store/store";
 import {
@@ -34,6 +37,7 @@ import {
  */
 export default class IntentReporter implements Reporter {
 	#store?: IntentStoreProvider;
+	#mode: IntentMode;
 	#prepared?: Promise<void>;
 	#directory = "";
 	#sharded = false;
@@ -49,6 +53,7 @@ export default class IntentReporter implements Reporter {
 		const store = options.store;
 		const { configDir } = options;
 		this.#store = store;
+		this.#mode = resolveIntentMode(options.mode, process.env);
 		if (store?.prepare && configDir) {
 			const root = path.join(configDir, INTENT_DIRECTORY);
 			this.#prepared = Promise.resolve()
@@ -65,21 +70,36 @@ export default class IntentReporter implements Reporter {
 		this.#directory = configDirectory(config);
 		this.#sharded = Boolean(config.shard);
 		this.#suite = suite;
+		if (this.#mode !== "replay" && allIntentProjectsReplay(config)) {
+			this.#mode = "replay";
+		}
 		if (!this.#store) assertStoreNeedsNoOptions(config);
 	}
 
 	async onEnd(): Promise<void> {
 		await this.#prepared;
+		if (this.#mode === "replay") return;
 		const tests = await Promise.all(
 			(this.#suite?.allTests() ?? []).map(async (test) => ({
 				title: test.titlePath().filter(Boolean).join(" > "),
 				attempts: await Promise.all(test.results.map(readAttempt)),
 			})),
 		);
+		const hasReplayAttempt = tests.some((test) =>
+			test.attempts.some((attempt) => attempt.replay),
+		);
 		const root = path.join(this.#directory, INTENT_DIRECTORY);
 		const changes = buildChangeSet(tests);
 
 		printChanges(changes);
+
+		if (
+			hasReplayAttempt &&
+			changes.passed.length === 0 &&
+			changes.diagnoses.length === 0
+		) {
+			return;
+		}
 
 		const deliver = this.#store?.deliver;
 		if (!deliver) return;
@@ -106,8 +126,13 @@ export default class IntentReporter implements Reporter {
  */
 function assertStoreNeedsNoOptions(config: FullConfig): void {
 	const needsReporter = config.projects.some((project) => {
-		const store = (project.use as IntentUseOptions).intent?.store;
-		return store?.prepare || store?.updates?.(process.env).delivered;
+		const intent = (project.use as IntentUseOptions).intent;
+		const store = intent?.store;
+		const mode = resolveIntentMode(intent?.mode, process.env);
+		return (
+			store?.prepare ||
+			(mode !== "replay" && store?.updates?.(process.env).delivered)
+		);
 	});
 	if (needsReporter) {
 		throw new IntentConfigError(
@@ -117,7 +142,21 @@ function assertStoreNeedsNoOptions(config: FullConfig): void {
 	}
 }
 
-async function readAttempt(result: TestResult): Promise<AttemptChanges> {
+function allIntentProjectsReplay(config: FullConfig): boolean {
+	const intents = config.projects
+		.map((project) => (project.use as IntentUseOptions).intent)
+		.filter((intent): intent is IntentOptions => Boolean(intent));
+	return (
+		intents.length > 0 &&
+		intents.every(
+			(intent) => resolveIntentMode(intent.mode, process.env) === "replay",
+		)
+	);
+}
+
+async function readAttempt(
+	result: TestResult,
+): Promise<AttemptChanges & { replay: boolean }> {
 	const records: ChangeRecord[] = [];
 	for (const attachment of result.attachments) {
 		if (attachment.name !== CHANGE_ATTACHMENT) continue;
@@ -128,7 +167,14 @@ async function readAttempt(result: TestResult): Promise<AttemptChanges> {
 	const failedByPropose = result.attachments.some(
 		(attachment) => attachment.name === PASSED_ATTACHMENT,
 	);
-	return { passed: result.status === "passed" || failedByPropose, records };
+	const replay = result.attachments.some(
+		(attachment) => attachment.name === REPLAY_ATTACHMENT,
+	);
+	return {
+		passed: result.status === "passed" || failedByPropose,
+		records,
+		replay,
+	};
 }
 
 async function attachmentText(

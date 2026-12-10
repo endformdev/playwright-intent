@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
-import type { ChangeRecord } from "playwright-intent";
+import type { ChangeRecord, IntentMode } from "playwright-intent";
 import { WORKSPACES } from "../global-setup";
 import {
 	AGENT_CALLS_FILE,
@@ -58,6 +58,8 @@ export interface RunOptions {
 	diagnosePrompt?: string;
 	/** Sets the test timeout, to reach timeouts quickly. */
 	timeout?: number;
+	/** Sets PLAYWRIGHT_INTENT_MODE for the test run. */
+	mode?: IntentMode;
 }
 
 export interface TestResultSummary {
@@ -276,7 +278,11 @@ export class Project {
 		const env: NodeJS.ProcessEnv = {};
 		// Nothing about the outer run may leak into the run being tested.
 		for (const [name, value] of Object.entries(process.env)) {
-			if (!/^(TEST_|PW_|GITHUB_|CI$|FORCE_COLOR$|NO_COLOR$)/.test(name)) {
+			if (
+				!/^(TEST_|PW_|GITHUB_|CI$|FORCE_COLOR$|NO_COLOR$|PLAYWRIGHT_INTENT_MODE$)/.test(
+					name,
+				)
+			) {
 				env[name] = value;
 			}
 		}
@@ -316,6 +322,7 @@ export class Project {
 				INTENT_E2E_DIAGNOSE_PROMPT: options.diagnosePrompt,
 			}),
 			...(options.withoutReporter && { INTENT_E2E_NO_REPORTER: "1" }),
+			...(options.mode && { PLAYWRIGHT_INTENT_MODE: options.mode }),
 			...(this.#cacheApi && {
 				INTENT_E2E_CACHE_URL: this.#cacheApi.url,
 				INTENT_E2E_CACHE_TOKEN: options.cacheToken ?? LocalCacheApi.TOKEN,

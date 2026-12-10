@@ -26,6 +26,19 @@ To regenerate steps, delete their files from `.intent`, and the next run writes 
 
 `openFileStore(root)` from `playwright-intent/file-store` is the store on its own, for scripts that need to read `.intent` outside a test.
 
+## Replay mode
+
+Set `mode: "replay"` on your shared `intent` options, or run with `PLAYWRIGHT_INTENT_MODE=replay`, to execute stored steps only without ever invoking the model:
+
+```bash
+PLAYWRIGHT_INTENT_MODE=replay npx playwright test
+```
+
+- `PLAYWRIGHT_INTENT_MODE` takes precedence over `use.intent.mode` (valid values: `"auto"`, `"replay"`).
+- In replay mode, the `updates` policy is overridden to read-only: missing steps fail immediately and failing steps fail without running diagnosis.
+- The reporter still runs `store.prepare()` (so a remote store downloads its cached steps before tests run) and skips `store.deliver()`.
+- Put `mode` on the shared `intent` options passed to both `use.intent` and `playwright-intent/reporter`. For sharded runs merged with `playwright merge-reports`, replay attempts are marked so empty runs won't settle open proposals, and you can also pass `PLAYWRIGHT_INTENT_MODE=replay` to `merge-reports`.
+
 ## Regenerating intent steps in CI
 
 `commit()` and `propose()` are for CI runs that should produce a fix rather than lose it. The agent works as it does anywhere else, and the reporter delivers the changes from tests that end up passing:

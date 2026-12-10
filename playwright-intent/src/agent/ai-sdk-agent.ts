@@ -1,4 +1,4 @@
-import type { LanguageModel, ModelMessage, ToolSet } from "ai";
+import type { LanguageModel, ModelMessage, ToolResultPart, ToolSet } from "ai";
 import type {
 	AgentSession,
 	DiagnoseOutcome,
@@ -7,6 +7,7 @@ import type {
 	GenerateTask,
 	IntentAgent,
 } from "./agent";
+import { type OtelActiveSpan, withOtelSpan } from "./otel";
 import {
 	defaultPrompts,
 	describeFailure,
@@ -18,6 +19,9 @@ import {
 	TOOL_TEXT,
 	type ToolText,
 } from "./prompts";
+
+const MAX_REASONING_CHARS = 4_000;
+const MAX_TOOL_SUMMARY_CHARS = 500;
 
 export interface AiSdkAgentOptions {
 	prompts?: Partial<IntentPrompts>;
@@ -56,6 +60,7 @@ const ONE_TOOL_CALL_PER_TURN = {
 };
 
 interface Run {
+	agentName: "intent:generate" | "intent:diagnose";
 	instructions: string;
 	prompt: string;
 	maxTurns: number;
@@ -85,27 +90,14 @@ async function runAgent(
 	} = await import("ai");
 
 	const transcript: string[] = [];
-	// A turn's calls run one at a time, in order. Once a `run` fails, the
-	// turn's later ones were written for a page that isn't there.
-	let failedRunThisTurn = false;
+	// Tools have no `execute` handler so `generateText` only covers the model
+	// call (traced with `captureFetch: false`), and tool actions run sequentially
+	// afterward with normal Playwright and SUT fetch tracing intact.
 	const tools: ToolSet = {
 		run: tool({
 			description: TOOL_TEXT.run.description,
 			inputSchema: jsonSchema<{ code: string }>(TOOL_TEXT.run.schema),
 			strict: true,
-			execute: async ({ code }) => {
-				if (failedRunThisTurn) {
-					transcript.push(`--- run skipped\n${code}`);
-					return LOOP_TEXT.skippedAfterFailure;
-				}
-				// Stays set if `run` itself throws.
-				failedRunThisTurn = true;
-				const result = await session.run(code);
-				failedRunThisTurn = !result.ok;
-				const output = formatRunResult(result);
-				transcript.push(`--- run\n${code}\n--- result\n${output}`);
-				return output;
-			},
 		}),
 		...(run.screenshots
 			? {
@@ -114,32 +106,6 @@ async function runAgent(
 						inputSchema: jsonSchema<Record<string, never>>(
 							TOOL_TEXT.look.schema,
 						),
-						execute: async () => {
-							const observation = await session.observe();
-							transcript.push("--- look");
-							return {
-								text: formatObservation(observation),
-								screenshot: observation.screenshot?.toString("base64") ?? null,
-							};
-						},
-						toModelOutput: ({ output }) => ({
-							type: "content",
-							value: [
-								{ type: "text", text: output.text },
-								...(output.screenshot
-									? [
-											{
-												type: "file" as const,
-												mediaType: "image/png",
-												data: {
-													type: "data" as const,
-													data: output.screenshot,
-												},
-											},
-										]
-									: []),
-							],
-						}),
 					}),
 				}
 			: {}),
@@ -162,6 +128,8 @@ async function runAgent(
 	});
 
 	const messages: ModelMessage[] = [{ role: "user", content: run.prompt }];
+	const modelId = modelIdFor(model);
+	const providerName = providerNameFor(model);
 	let turns = 0;
 	let inputTokens = 0;
 	let outputTokens = 0;
@@ -176,25 +144,46 @@ async function runAgent(
 		let toolChoice = toolChoiceFor(model);
 		while (turns < run.maxTurns) {
 			turns += 1;
-			failedRunThisTurn = false;
-			let result: Awaited<ReturnType<typeof generateText<ToolSet>>>;
-			try {
-				result = await Promise.race([
-					generateText({
-						model,
-						instructions: run.instructions,
-						messages,
-						tools,
-						toolChoice,
-						abortSignal: timeout,
-						providerOptions: ONE_TOOL_CALL_PER_TURN,
-						// Every call acts on the same live page.
-						toolCallConcurrency: 1,
-					}),
-					timedOut,
-				]);
-			} catch (error) {
-				if (!ToolChoiceViolationError.isInstance(error)) throw error;
+			const result = await withOtelSpan(
+				`chat ${modelId}`,
+				async (span) => {
+					try {
+						const modelResult = await Promise.race([
+							generateText({
+								model,
+								instructions: run.instructions,
+								messages,
+								tools,
+								toolChoice,
+								abortSignal: timeout,
+								providerOptions: ONE_TOOL_CALL_PER_TURN,
+							}),
+							timedOut,
+						]);
+						recordModelTurnSpan(span, modelResult);
+						return modelResult;
+					} catch (error) {
+						if (!ToolChoiceViolationError.isInstance(error)) throw error;
+						span.setAttribute(
+							"playwright_intent.decision",
+							"no tool call (tool choice fallback)",
+						);
+						return null;
+					}
+				},
+				{
+					kind: "client",
+					captureFetch: false,
+					attributes: {
+						"gen_ai.operation.name": "chat",
+						"gen_ai.provider.name": providerName,
+						"gen_ai.request.model": modelId,
+						"gen_ai.agent.name": run.agentName,
+						"playwright_intent.turn": turns,
+					},
+				},
+			);
+			if (!result) {
 				// Some OpenAI-compatible servers ignore the tool choice. Stop
 				// forcing it, and ask instead.
 				toolChoice = "auto";
@@ -207,32 +196,143 @@ async function runAgent(
 			messages.push(...result.response.messages);
 
 			const calls = result.toolCalls;
-			const ends = calls.filter(({ toolName }) => toolName in run.endTools);
-			const [call] = ends;
-			if (call && calls.length === 1) {
+			// Invalid calls (unknown tool name or malformed input) are already
+			// answered with a tool-error in result.response.messages by the AI SDK.
+			const validCalls = calls.filter((call) => !call.invalid);
+			const ends = validCalls.filter(
+				({ toolName }) => toolName in run.endTools,
+			);
+			const [endCall] = ends;
+			if (endCall && calls.length === 1) {
 				usage();
 				transcript.push(
-					`--- ${call.toolName}\n${JSON.stringify(call.input, null, 2)}`,
+					`--- ${endCall.toolName}\n${JSON.stringify(endCall.input, null, 2)}`,
 				);
-				return { end: { name: call.toolName, input: call.input }, transcript };
+				return {
+					end: { name: endCall.toolName, input: endCall.input },
+					transcript,
+				};
 			}
+
+			if (calls.length === 0) {
+				transcript.push(`--- answered without a tool\n${result.text}`);
+				messages.push({ role: "user", content: LOOP_TEXT.noToolCall });
+				continue;
+			}
+
+			// A turn's calls run one at a time, in order. Once a `run` fails, the
+			// turn's later ones were written for a page that isn't there.
+			let failedRunThisTurn = false;
+			const toolResults: ToolResultPart[] = [];
+			for (const call of calls) {
+				if (call.invalid) continue;
+				if (call.toolName === "run") {
+					const { code } = call.input as { code: string };
+					if (failedRunThisTurn) {
+						transcript.push(`--- run skipped\n${code}`);
+						toolResults.push({
+							type: "tool-result",
+							toolCallId: call.toolCallId,
+							toolName: call.toolName,
+							output: { type: "text", value: LOOP_TEXT.skippedAfterFailure },
+						});
+						continue;
+					}
+					// Stays set if `run` itself throws.
+					failedRunThisTurn = true;
+					try {
+						const runResult = await Promise.race([session.run(code), timedOut]);
+						failedRunThisTurn = !runResult.ok;
+						const output = formatRunResult(runResult);
+						transcript.push(`--- run\n${code}\n--- result\n${output}`);
+						toolResults.push({
+							type: "tool-result",
+							toolCallId: call.toolCallId,
+							toolName: call.toolName,
+							output: { type: "text", value: output },
+						});
+					} catch (error) {
+						if (timeout.aborted) throw error;
+						const message =
+							error instanceof Error ? error.message : String(error);
+						transcript.push(`--- run\n${code}\n--- error\n${message}`);
+						toolResults.push({
+							type: "tool-result",
+							toolCallId: call.toolCallId,
+							toolName: call.toolName,
+							output: { type: "error-text", value: message },
+						});
+					}
+				} else if (call.toolName === "look") {
+					try {
+						const observation = await Promise.race([
+							session.observe(),
+							timedOut,
+						]);
+						transcript.push("--- look");
+						const screenshot =
+							observation.screenshot?.toString("base64") ?? null;
+						toolResults.push({
+							type: "tool-result",
+							toolCallId: call.toolCallId,
+							toolName: call.toolName,
+							output: {
+								type: "content",
+								value: [
+									{ type: "text", text: formatObservation(observation) },
+									...(screenshot
+										? [
+												{
+													type: "file" as const,
+													mediaType: "image/png",
+													data: {
+														type: "data" as const,
+														data: screenshot,
+													},
+												},
+											]
+										: []),
+								],
+							},
+						});
+					} catch (error) {
+						if (timeout.aborted) throw error;
+						const message =
+							error instanceof Error ? error.message : String(error);
+						transcript.push(`--- look\n--- error\n${message}`);
+						toolResults.push({
+							type: "tool-result",
+							toolCallId: call.toolCallId,
+							toolName: call.toolName,
+							output: { type: "error-text", value: message },
+						});
+					}
+				} else if (call.toolName in run.endTools) {
+					toolResults.push({
+						type: "tool-result",
+						toolCallId: call.toolCallId,
+						toolName: call.toolName,
+						output: { type: "text", value: LOOP_TEXT.endWithOtherCalls },
+					});
+				}
+			}
+
 			if (ends.length > 0) {
 				// It decided before seeing what its other calls did.
 				transcript.push(
 					`--- ignored ${ends.map(({ toolName }) => toolName).join(", ")}, called with other tools`,
 				);
-				messages.push({
-					role: "tool",
-					content: ends.map(({ toolCallId, toolName }) => ({
-						type: "tool-result",
-						toolCallId,
-						toolName,
-						output: { type: "text", value: LOOP_TEXT.endWithOtherCalls },
-					})),
-				});
-			} else if (calls.length === 0) {
-				transcript.push(`--- answered without a tool\n${result.text}`);
-				messages.push({ role: "user", content: LOOP_TEXT.noToolCall });
+			}
+			if (toolResults.length > 0) {
+				const last = messages.at(-1);
+				if (last?.role === "tool") {
+					messages[messages.length - 1] = {
+						role: "tool",
+						content: [...last.content, ...toolResults],
+					};
+				} else {
+					messages.push({ role: "tool", content: toolResults });
+				}
 			}
 		}
 		usage();
@@ -262,6 +362,7 @@ async function generate(
 	session: AgentSession,
 ): Promise<GenerateOutcome> {
 	const { end, transcript: lines } = await runAgent(model, session, {
+		agentName: "intent:generate",
 		instructions,
 		prompt: describeTask(task),
 		maxTurns: task.limits.maxTurns,
@@ -291,6 +392,7 @@ async function diagnose(
 ): Promise<DiagnoseOutcome> {
 	const observation = await session.observe();
 	const { end, transcript: lines } = await runAgent(model, session, {
+		agentName: "intent:diagnose",
 		instructions,
 		prompt: `${describeFailure(task)}\n\nThe page now:\n${formatObservation(observation)}`,
 		maxTurns: task.limits.maxTurns,
@@ -324,14 +426,143 @@ async function diagnose(
 	}
 }
 
+function recordModelTurnSpan(
+	span: OtelActiveSpan,
+	result: {
+		response?: { id?: string; modelId?: string };
+		usage: { inputTokens?: number; outputTokens?: number };
+		finishReason?: string;
+		reasoningText?: string;
+		text?: string;
+		toolCalls: Array<{ toolCallId: string; toolName: string; input: unknown }>;
+	},
+): void {
+	const reasoningParts = [result.reasoningText, result.text]
+		.map((part) => part?.trim())
+		.filter((part): part is string => Boolean(part));
+	const reasoning =
+		reasoningParts.length > 0
+			? truncate(reasoningParts.join("\n\n"), MAX_REASONING_CHARS)
+			: undefined;
+
+	const decision =
+		result.toolCalls.length > 0
+			? result.toolCalls.map(({ toolName }) => toolName).join(", ")
+			: "no tool call";
+
+	const responseModel = result.response?.modelId?.trim() || undefined;
+	const responseId = result.response?.id?.trim() || undefined;
+
+	span.setAttributes({
+		"gen_ai.response.model": responseModel,
+		"gen_ai.response.id": responseId,
+		"gen_ai.response.finish_reasons": result.finishReason
+			? [result.finishReason]
+			: undefined,
+		"gen_ai.usage.input_tokens": result.usage.inputTokens,
+		"gen_ai.usage.output_tokens": result.usage.outputTokens,
+		"playwright_intent.decision": decision,
+		"playwright_intent.reasoning": reasoning,
+	});
+
+	for (const call of result.toolCalls) {
+		span.addEvent("gen_ai.tool.call", {
+			"gen_ai.tool.name": call.toolName,
+			"gen_ai.tool.call.id": call.toolCallId,
+			"playwright_intent.tool.summary": summarizeToolCall(
+				call.toolName,
+				call.input,
+			),
+		});
+	}
+}
+
+function summarizeToolCall(
+	toolName: string,
+	input: unknown,
+): string | undefined {
+	if (!input || typeof input !== "object") {
+		return undefined;
+	}
+	const record = input as Record<string, unknown>;
+	if (toolName === "run" && typeof record.code === "string") {
+		return truncate(record.code.trim(), MAX_TOOL_SUMMARY_CHARS);
+	}
+	if (toolName === "look") {
+		return undefined;
+	}
+	if (
+		(toolName === "finish" || toolName === "repair") &&
+		typeof record.code === "string"
+	) {
+		const reason =
+			typeof record.reason === "string" && record.reason.trim()
+				? `${record.reason.trim()}\n`
+				: "";
+		return truncate(`${reason}${record.code.trim()}`, MAX_TOOL_SUMMARY_CHARS);
+	}
+	if (toolName === "regenerate" && Array.isArray(record.steps)) {
+		const steps = record.steps.filter(
+			(step): step is string => typeof step === "string",
+		);
+		const reason =
+			typeof record.reason === "string" && record.reason.trim()
+				? `: ${record.reason.trim()}`
+				: "";
+		return truncate(`${steps.join(", ")}${reason}`, MAX_TOOL_SUMMARY_CHARS);
+	}
+	if (toolName === "fail" && typeof record.reason === "string") {
+		return truncate(record.reason.trim(), MAX_TOOL_SUMMARY_CHARS);
+	}
+	const serialized = JSON.stringify(input);
+	return serialized && serialized !== "{}"
+		? truncate(serialized, MAX_TOOL_SUMMARY_CHARS)
+		: undefined;
+}
+
+function truncate(text: string, maxChars: number): string {
+	if (text.length <= maxChars) return text;
+	return `${text.slice(0, maxChars - 1)}…`;
+}
+
+function modelIdFor(model: LanguageModel): string {
+	return typeof model === "string" ? model : model.modelId;
+}
+
+/**
+ * Maps an AI SDK model to an OpenTelemetry `gen_ai.provider.name` value, using
+ * well-known GenAI semantic convention names when applicable.
+ */
+function providerNameFor(model: LanguageModel): string {
+	if (typeof model === "string") {
+		const prefix = model.includes("/") ? model.split("/")[0] : "";
+		return normalizeProviderName(prefix || "gateway");
+	}
+	return normalizeProviderName(model.provider);
+}
+
+function normalizeProviderName(provider: string): string {
+	const lower = provider.toLowerCase();
+	if (lower === "openai" || lower.startsWith("openai.")) return "openai";
+	if (lower === "anthropic" || lower.startsWith("anthropic.")) {
+		return "anthropic";
+	}
+	if (lower.startsWith("google.vertex")) return "gcp.vertex_ai";
+	if (lower === "google" || lower.startsWith("google.generative-ai")) {
+		return "gcp.gen_ai";
+	}
+	if (lower.includes("bedrock")) return "aws.bedrock";
+	if (lower.startsWith("azure")) return "azure.ai.openai";
+	return lower.split(".")[0] || provider;
+}
+
 /**
  * Newer Claude models reject a forced tool choice, and the AI SDK warns on
  * every call when it falls back to `auto` for them. So every Claude model gets
  * `auto`, and `runAgent` asks again when a turn has no tool call.
  */
 function toolChoiceFor(model: LanguageModel): "required" | "auto" {
-	const id = typeof model === "string" ? model : model.modelId;
-	return /claude/i.test(id) ? "auto" : "required";
+	return /claude/i.test(modelIdFor(model)) ? "auto" : "required";
 }
 
 /** Where the key comes from, for the providers `init` sets up. */

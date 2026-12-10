@@ -8,6 +8,7 @@ import {
 	startProposalTracking,
 } from "../step/record-change";
 import { runStep } from "../step/run-step";
+import { REPLAY_ATTACHMENT } from "../store/change-record";
 import { callLineIn } from "./test-file";
 import { createTestScope } from "./test-scope";
 
@@ -47,6 +48,13 @@ export function createIntentTest<T extends typeof base>(testBase: T) {
 				actionTimeout,
 				testIdAttribute,
 			});
+
+			if (scope.mode === "replay") {
+				await testInfo.attach(REPLAY_ATTACHMENT, {
+					contentType: "text/plain",
+					body: "replay",
+				});
+			}
 
 			await startProposalTracking(scope);
 

@@ -1,5 +1,5 @@
 import { MockLanguageModelV4 } from "ai/test";
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import type {
 	AgentSession,
 	GenerateTask,
@@ -143,6 +143,242 @@ test("Claude models aren't forced to call a tool", async () => {
 	expect(other.doGenerateCalls[0]?.toolChoice).toEqual({ type: "required" });
 });
 
+const PLAYWRIGHT_OTEL_RUNTIME_SYMBOL = Symbol.for(
+	"playwright-opentelemetry.runtime",
+);
+
+afterEach(() => {
+	delete (globalThis as Record<symbol, unknown>)[
+		PLAYWRIGHT_OTEL_RUNTIME_SYMBOL
+	];
+});
+
+test("look returns observation text and PNG screenshot to the model", async () => {
+	const model = mockModel([
+		[call("look", {})],
+		[finish("await page.click('button')")],
+	]);
+	const session = fakeSession({
+		observe: async () => ({
+			...OBSERVATION,
+			screenshot: Buffer.from("fake-png-bytes"),
+		}),
+	});
+
+	const outcome = await createAiSdkAgent(model).generate(TASK, session);
+
+	expect(outcome).toMatchObject({
+		status: "solved",
+		code: "await page.click('button')",
+	});
+	const secondPrompt = JSON.stringify(model.doGenerateCalls[1]?.prompt);
+	expect(secondPrompt).toContain("image/png");
+	expect(secondPrompt).toContain(
+		Buffer.from("fake-png-bytes").toString("base64"),
+	);
+});
+
+test("skips invalid look call when screenshots are disabled without duplicating tool results", async () => {
+	const observe = vi.fn(async () => OBSERVATION);
+	const model = mockModel([
+		[call("look", {})],
+		[finish("await page.click('button')")],
+	]);
+	const session = fakeSession({ observe });
+
+	const outcome = await createAiSdkAgent(model, {
+		screenshots: false,
+	}).generate(TASK, session);
+
+	expect(outcome).toMatchObject({
+		status: "solved",
+		code: "await page.click('button')",
+	});
+	expect(observe).not.toHaveBeenCalled();
+
+	const toolMessages = (model.doGenerateCalls[1]?.prompt ?? []).filter(
+		(message) => message.role === "tool",
+	);
+	expect(toolMessages).toHaveLength(1);
+	expect(toolMessages[0]?.content).toHaveLength(1);
+});
+
+test("skips malformed JSON for run and lone finish so the model can recover", async () => {
+	const model = mockModel([
+		[rawCall("run", '{"code": "aw')],
+		[rawCall("finish", '{"code": "unterminated')],
+		[finish("await page.click('ok')")],
+	]);
+	const session = fakeSession();
+
+	const outcome = await createAiSdkAgent(model).generate(TASK, session);
+
+	expect(outcome).toMatchObject({
+		status: "solved",
+		code: "await page.click('ok')",
+	});
+	expect(session.runs).toEqual([]);
+	expect(model.doGenerateCalls).toHaveLength(3);
+
+	const turn2ToolMessages = (model.doGenerateCalls[1]?.prompt ?? []).filter(
+		(message) => message.role === "tool",
+	);
+	expect(turn2ToolMessages).toHaveLength(1);
+	expect(turn2ToolMessages[0]?.content).toHaveLength(1);
+});
+
+test("merges valid tool results with SDK error results when a turn mixes invalid and valid calls", async () => {
+	const model = mockModel([
+		[call("look", {}), call("run", { code: "await page.click('a')" })],
+		[finish("await page.click('a')")],
+	]);
+	const session = fakeSession();
+
+	const outcome = await createAiSdkAgent(model, {
+		screenshots: false,
+	}).generate(TASK, session);
+
+	expect(outcome).toMatchObject({
+		status: "solved",
+		code: "await page.click('a')",
+	});
+	expect(session.runs).toEqual(["await page.click('a')"]);
+
+	const toolMessages = (model.doGenerateCalls[1]?.prompt ?? []).filter(
+		(message) => message.role === "tool",
+	);
+	expect(toolMessages).toHaveLength(1);
+	const resultIds = (toolMessages[0]?.content ?? []).map(
+		(part) => (part as { toolCallId: string }).toolCallId,
+	);
+	expect(resultIds).toHaveLength(2);
+	expect(new Set(resultIds).size).toBe(2);
+});
+
+test("returns tool errors to the model when run or observe throws, and skips later runs in the turn", async () => {
+	const model = mockModel([
+		[call("run", { code: "throws" }), call("run", { code: "skipped" })],
+		[call("look", {})],
+		[finish("await page.click('recovered')")],
+	]);
+	const ran: string[] = [];
+	const session: AgentSession = {
+		observe: async () => {
+			throw new Error("Target page has been closed");
+		},
+		run: async (code) => {
+			ran.push(code);
+			throw new Error("Execution context was destroyed");
+		},
+	};
+
+	const outcome = await createAiSdkAgent(model).generate(TASK, session);
+
+	expect(outcome).toMatchObject({
+		status: "solved",
+		code: "await page.click('recovered')",
+	});
+	expect(ran).toEqual(["throws"]);
+	expect(JSON.stringify(model.doGenerateCalls[1]?.prompt)).toContain(
+		"Execution context was destroyed",
+	);
+	expect(JSON.stringify(model.doGenerateCalls[1]?.prompt)).toContain(
+		LOOP_TEXT.skippedAfterFailure,
+	);
+	expect(JSON.stringify(model.doGenerateCalls[2]?.prompt)).toContain(
+		"Target page has been closed",
+	);
+});
+
+test("stops with timeout message when session.run hangs past timeoutMs", async () => {
+	const model = mockModel([[call("run", { code: "hangs" })]]);
+	const session: AgentSession = {
+		observe: async () => OBSERVATION,
+		run: () => new Promise(() => {}),
+	};
+
+	const outcome = await createAiSdkAgent(model).generate(
+		{ ...TASK, limits: { maxTurns: 5, timeoutMs: 30 } },
+		session,
+	);
+
+	expect(outcome).toMatchObject({
+		status: "failed",
+		message: "The agent didn't finish within 0.03 seconds.",
+	});
+});
+
+test("ends Model thinking OTel span before executing tools and suppresses fetch capture", async () => {
+	const timeline: string[] = [];
+	const captureFetchValues: unknown[] = [];
+	let spanThrows = 0;
+	(globalThis as Record<symbol, unknown>)[PLAYWRIGHT_OTEL_RUNTIME_SYMBOL] = {
+		version: 1,
+		async withSpan<T>(
+			_name: string,
+			fn: (span: {
+				updateName(): void;
+				setAttribute(): void;
+				setAttributes(): void;
+				addEvent(): void;
+				recordException(): void;
+				setStatus(): void;
+			}) => T | Promise<T>,
+			options?: {
+				captureFetch?: boolean;
+				attributes?: Record<string, unknown>;
+			},
+		): Promise<T> {
+			captureFetchValues.push(options?.captureFetch);
+			const turn = options?.attributes?.["playwright_intent.turn"];
+			timeline.push(`span:start:${turn}`);
+			try {
+				return await fn({
+					updateName() {},
+					setAttribute() {},
+					setAttributes() {},
+					addEvent() {},
+					recordException() {},
+					setStatus() {},
+				});
+			} catch (error) {
+				spanThrows += 1;
+				throw error;
+			} finally {
+				timeline.push(`span:end:${turn}`);
+			}
+		},
+		withoutFetchCapture<T>(fn: () => T): T {
+			return fn();
+		},
+	};
+
+	const model = mockModel([
+		[{ type: "text", text: "Thinking..." }],
+		[call("run", { code: "await page.click('a')" })],
+		[finish("await page.click('a')")],
+	]);
+	const session = fakeSession({
+		onRun: (code) => timeline.push(`run:${code}`),
+	});
+
+	const outcome = await createAiSdkAgent(model).generate(TASK, session);
+
+	expect(outcome).toMatchObject({ status: "solved" });
+	expect(spanThrows).toBe(0);
+	expect(captureFetchValues).toEqual([false, false, false]);
+	// Each model span ends completely before session.run executes.
+	expect(timeline).toEqual([
+		"span:start:1",
+		"span:end:1",
+		"span:start:2",
+		"span:end:2",
+		"run:await page.click('a')",
+		"span:start:3",
+		"span:end:3",
+	]);
+});
+
 const TASK: GenerateTask = {
 	intent: "open the menu",
 	testTitle: "menu",
@@ -195,14 +431,18 @@ function mockModel(
 
 let callCount = 0;
 
-function call(toolName: string, input: unknown): Content {
+function rawCall(toolName: string, input: string): Content {
 	callCount += 1;
 	return {
 		type: "tool-call",
 		toolCallId: `call-${callCount}`,
 		toolName,
-		input: JSON.stringify(input),
+		input,
 	};
+}
+
+function call(toolName: string, input: unknown): Content {
+	return rawCall(toolName, JSON.stringify(input));
 }
 
 function finish(code: string): Content {
@@ -210,14 +450,20 @@ function finish(code: string): Content {
 }
 
 /** Code containing "fails" fails. `events` shows whether runs overlapped. */
-function fakeSession(): AgentSession & { runs: string[]; events: string[] } {
+function fakeSession(
+	options: {
+		observe?: () => Promise<Observation>;
+		onRun?: (code: string) => void;
+	} = {},
+): AgentSession & { runs: string[]; events: string[] } {
 	const runs: string[] = [];
 	const events: string[] = [];
 	return {
 		runs,
 		events,
-		observe: async () => OBSERVATION,
+		observe: options.observe ?? (async () => OBSERVATION),
 		run: async (code) => {
+			options.onRun?.(code);
 			runs.push(code);
 			events.push(`start ${code}`);
 			await new Promise((resolve) => setTimeout(resolve, 5));
