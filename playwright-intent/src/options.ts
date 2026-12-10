@@ -4,6 +4,17 @@ import type { IntentPrompts } from "./agent/prompts";
 import { IntentConfigError } from "./errors";
 import type { IntentStoreProvider } from "./store/store";
 
+/**
+ * How `playwright-intent` runs steps:
+ * - `"auto"` (default): replay cached steps, and generate/diagnose/repair
+ *   according to the store's `updates` policy.
+ * - `"replay"`: replay cached steps only; never start the agent, never write
+ *   or delete steps, and skip delivery in the reporter.
+ */
+export type IntentMode = "auto" | "replay";
+
+export const INTENT_MODE_ENV = "PLAYWRIGHT_INTENT_MODE";
+
 export interface IntentLimits {
 	/** Maximum agent turns for one generation or diagnosis. */
 	maxTurns: number;
@@ -43,6 +54,11 @@ export interface IntentOptions {
 	prompts?: Partial<IntentPrompts>;
 	/** Where steps are stored, and how the agent's changes to them are kept. */
 	store: IntentStoreProvider;
+	/**
+	 * Execution mode for intent steps (`"auto"` or `"replay"`). Overridden by
+	 * the `PLAYWRIGHT_INTENT_MODE` environment variable when set.
+	 */
+	mode?: IntentMode;
 	/** Adds your own text, like failure history, to a diagnosis. */
 	context?: FailureContextProvider;
 	limits?: Partial<IntentLimits>;
@@ -68,6 +84,34 @@ export default defineConfig<IntentUseOptions>({
 	use: { intent },
 });`;
 
+/**
+ * Resolves the effective execution mode from `PLAYWRIGHT_INTENT_MODE` (takes
+ * precedence) and `use.intent.mode`, defaulting to `"auto"`.
+ */
+export function resolveIntentMode(
+	optionMode?: IntentMode,
+	env: NodeJS.ProcessEnv = process.env,
+): IntentMode {
+	const rawEnv = env[INTENT_MODE_ENV]?.trim();
+	if (rawEnv) {
+		if (rawEnv === "auto" || rawEnv === "replay") {
+			return rawEnv;
+		}
+		throw new IntentConfigError(
+			`Invalid ${INTENT_MODE_ENV}="${rawEnv}". Expected "auto" or "replay".`,
+		);
+	}
+	if (optionMode !== undefined) {
+		if (optionMode === "auto" || optionMode === "replay") {
+			return optionMode;
+		}
+		throw new IntentConfigError(
+			`Invalid use.intent.mode="${String(optionMode)}". Expected "auto" or "replay".`,
+		);
+	}
+	return "auto";
+}
+
 /** `use` is partial in Playwright's types, so `intent` can be left out. */
 export function assertIntentOptions(
 	options: Partial<IntentOptions> | undefined,
@@ -85,4 +129,5 @@ export function assertIntentOptions(
 				"be combined with use.intent.agent.",
 		);
 	}
+	resolveIntentMode(options.mode, process.env);
 }

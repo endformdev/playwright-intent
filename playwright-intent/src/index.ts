@@ -30,7 +30,13 @@ export type {
 	IntentFixtures,
 } from "./fixture/intent-fixture";
 export { createIntentTest } from "./fixture/intent-fixture";
-export type { IntentLimits, IntentOptions, IntentUseOptions } from "./options";
+export {
+	INTENT_MODE_ENV,
+	type IntentLimits,
+	type IntentMode,
+	type IntentOptions,
+	type IntentUseOptions,
+} from "./options";
 export type { StepVariables } from "./step/intent-text";
 export type { StepContext } from "./step/run-step";
 export type { ChangeRecord } from "./store/change-record";

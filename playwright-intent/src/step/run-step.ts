@@ -18,6 +18,7 @@ import {
 } from "../errors";
 import { readTestFile } from "../fixture/test-file";
 import type { TestScope } from "../fixture/test-scope";
+import { INTENT_MODE_ENV } from "../options";
 import { materializeStep } from "../store/local-files";
 import { handleStepFailure } from "./handle-failure";
 import {
@@ -170,6 +171,12 @@ async function generateStep(
 	intent: string,
 	line: number | undefined,
 ): Promise<string> {
+	if (scope.mode === "replay") {
+		throw new IntentChangeRejectedError(
+			`Replay mode (${INTENT_MODE_ENV}=replay) refused to generate missing step "${intent}" at .intent/${key}. ` +
+				"Run without replay mode to generate and save it first.",
+		);
+	}
 	if (scope.updates.refused) {
 		throw new IntentChangeRejectedError(
 			`The updates policy refused to generate "${intent}" at .intent/${key}. ` +

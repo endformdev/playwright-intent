@@ -9,8 +9,10 @@ import type {
 import { IntentConfigError } from "../errors";
 import {
 	CONFIG_EXAMPLE,
+	type IntentMode,
 	type IntentOptions,
 	type IntentUseOptions,
+	resolveIntentMode,
 } from "../options";
 import { configDirectory, INTENT_DIRECTORY } from "../step/step-path";
 import {
@@ -34,6 +36,7 @@ import {
  */
 export default class IntentReporter implements Reporter {
 	#store?: IntentStoreProvider;
+	#mode: IntentMode;
 	#prepared?: Promise<void>;
 	#directory = "";
 	#sharded = false;
@@ -49,6 +52,7 @@ export default class IntentReporter implements Reporter {
 		const store = options.store;
 		const { configDir } = options;
 		this.#store = store;
+		this.#mode = resolveIntentMode(options.mode, process.env);
 		if (store?.prepare && configDir) {
 			const root = path.join(configDir, INTENT_DIRECTORY);
 			this.#prepared = Promise.resolve()
@@ -70,6 +74,7 @@ export default class IntentReporter implements Reporter {
 
 	async onEnd(): Promise<void> {
 		await this.#prepared;
+		if (this.#mode === "replay") return;
 		const tests = await Promise.all(
 			(this.#suite?.allTests() ?? []).map(async (test) => ({
 				title: test.titlePath().filter(Boolean).join(" > "),
@@ -106,8 +111,13 @@ export default class IntentReporter implements Reporter {
  */
 function assertStoreNeedsNoOptions(config: FullConfig): void {
 	const needsReporter = config.projects.some((project) => {
-		const store = (project.use as IntentUseOptions).intent?.store;
-		return store?.prepare || store?.updates?.(process.env).delivered;
+		const intent = (project.use as IntentUseOptions).intent;
+		const store = intent?.store;
+		const mode = resolveIntentMode(intent?.mode, process.env);
+		return (
+			store?.prepare ||
+			(mode !== "replay" && store?.updates?.(process.env).delivered)
+		);
 	});
 	if (needsReporter) {
 		throw new IntentConfigError(
