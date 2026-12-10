@@ -330,7 +330,7 @@ test("ends Model thinking OTel span before executing tools and suppresses fetch 
 			},
 		): Promise<T> {
 			captureFetchValues.push(options?.captureFetch);
-			const turn = options?.attributes?.["agent.turn"];
+			const turn = options?.attributes?.["playwright_intent.turn"];
 			timeline.push(`span:start:${turn}`);
 			try {
 				return await fn({

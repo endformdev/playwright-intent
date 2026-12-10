@@ -129,6 +129,7 @@ async function runAgent(
 
 	const messages: ModelMessage[] = [{ role: "user", content: run.prompt }];
 	const modelId = modelIdFor(model);
+	const providerName = providerNameFor(model);
 	let turns = 0;
 	let inputTokens = 0;
 	let outputTokens = 0;
@@ -144,7 +145,7 @@ async function runAgent(
 		while (turns < run.maxTurns) {
 			turns += 1;
 			const result = await withOtelSpan(
-				"Model thinking",
+				`chat ${modelId}`,
 				async (span) => {
 					try {
 						const modelResult = await Promise.race([
@@ -164,7 +165,7 @@ async function runAgent(
 					} catch (error) {
 						if (!ToolChoiceViolationError.isInstance(error)) throw error;
 						span.setAttribute(
-							"agent.decision",
+							"playwright_intent.decision",
 							"no tool call (tool choice fallback)",
 						);
 						return null;
@@ -174,9 +175,11 @@ async function runAgent(
 					kind: "client",
 					captureFetch: false,
 					attributes: {
-						"agent.name": run.agentName,
-						"agent.turn": turns,
-						"ai.model": modelId,
+						"gen_ai.operation.name": "chat",
+						"gen_ai.provider.name": providerName,
+						"gen_ai.request.model": modelId,
+						"gen_ai.agent.name": run.agentName,
+						"playwright_intent.turn": turns,
 					},
 				},
 			);
@@ -426,11 +429,12 @@ async function diagnose(
 function recordModelTurnSpan(
 	span: OtelActiveSpan,
 	result: {
+		response?: { id?: string; modelId?: string };
 		usage: { inputTokens?: number; outputTokens?: number };
 		finishReason?: string;
 		reasoningText?: string;
 		text?: string;
-		toolCalls: Array<{ toolName: string; input: unknown }>;
+		toolCalls: Array<{ toolCallId: string; toolName: string; input: unknown }>;
 	},
 ): void {
 	const reasoningParts = [result.reasoningText, result.text]
@@ -446,18 +450,29 @@ function recordModelTurnSpan(
 			? result.toolCalls.map(({ toolName }) => toolName).join(", ")
 			: "no tool call";
 
+	const responseModel = result.response?.modelId?.trim() || undefined;
+	const responseId = result.response?.id?.trim() || undefined;
+
 	span.setAttributes({
-		"ai.tokens.input": result.usage.inputTokens,
-		"ai.tokens.output": result.usage.outputTokens,
-		"ai.finish_reason": result.finishReason,
-		"ai.reasoning": reasoning,
-		"agent.decision": decision,
+		"gen_ai.response.model": responseModel,
+		"gen_ai.response.id": responseId,
+		"gen_ai.response.finish_reasons": result.finishReason
+			? [result.finishReason]
+			: undefined,
+		"gen_ai.usage.input_tokens": result.usage.inputTokens,
+		"gen_ai.usage.output_tokens": result.usage.outputTokens,
+		"playwright_intent.decision": decision,
+		"playwright_intent.reasoning": reasoning,
 	});
 
 	for (const call of result.toolCalls) {
-		span.addEvent("agent.tool_call", {
-			"agent.tool.name": call.toolName,
-			"agent.tool.summary": summarizeToolCall(call.toolName, call.input),
+		span.addEvent("gen_ai.tool.call", {
+			"gen_ai.tool.name": call.toolName,
+			"gen_ai.tool.call.id": call.toolCallId,
+			"playwright_intent.tool.summary": summarizeToolCall(
+				call.toolName,
+				call.input,
+			),
 		});
 	}
 }
@@ -512,6 +527,33 @@ function truncate(text: string, maxChars: number): string {
 
 function modelIdFor(model: LanguageModel): string {
 	return typeof model === "string" ? model : model.modelId;
+}
+
+/**
+ * Maps an AI SDK model to an OpenTelemetry `gen_ai.provider.name` value, using
+ * well-known GenAI semantic convention names when applicable.
+ */
+function providerNameFor(model: LanguageModel): string {
+	if (typeof model === "string") {
+		const prefix = model.includes("/") ? model.split("/")[0] : "";
+		return normalizeProviderName(prefix || "gateway");
+	}
+	return normalizeProviderName(model.provider);
+}
+
+function normalizeProviderName(provider: string): string {
+	const lower = provider.toLowerCase();
+	if (lower === "openai" || lower.startsWith("openai.")) return "openai";
+	if (lower === "anthropic" || lower.startsWith("anthropic.")) {
+		return "anthropic";
+	}
+	if (lower.startsWith("google.vertex")) return "gcp.vertex_ai";
+	if (lower === "google" || lower.startsWith("google.generative-ai")) {
+		return "gcp.gen_ai";
+	}
+	if (lower.includes("bedrock")) return "aws.bedrock";
+	if (lower.startsWith("azure")) return "azure.ai.openai";
+	return lower.split(".")[0] || provider;
 }
 
 /**
