@@ -5,7 +5,7 @@ import type { TestScope } from "./test-scope";
 
 /**
  * Finds the line in `file` that led to this call. Call it synchronously from
- * `ai.do`, because the stack no longer reaches the test after a step starts.
+ * `intent.do`, because the stack no longer reaches the test after a step starts.
  * A call from a helper in another file resolves to the helper's call site.
  */
 export function callLineIn(file: string): number | undefined {

@@ -6,7 +6,7 @@ export class IntentError extends Error {
 	}
 }
 
-/** `use.intent` is missing something it can't run without. */
+/** `use.intentConfig` is missing something it can't run without. */
 export class IntentConfigError extends IntentError {}
 
 /** The store couldn't read or save steps, so nothing can be trusted to run. */
@@ -21,16 +21,16 @@ export class IntentChangeRejectedError extends IntentError {}
  */
 export class IntentChangeProposedError extends IntentError {}
 
-/** Two `ai.do` calls in one test map to the same step file. */
+/** Two `intent.do` calls in one test map to the same step file. */
 export class IntentDuplicateStepError extends IntentError {}
 
 /** A stored step belongs to a different test, or isn't a step file at all. */
 export class IntentStepConflictError extends IntentError {}
 
-/** Placeholders and variables passed to `ai.do` don't match. */
+/** Placeholders and variables passed to `intent.do` don't match. */
 export class IntentVariablesError extends IntentError {}
 
-/** A step needs generating, but `use.intent` has no `model` or `agent`. */
+/** A step needs generating, but `use.intentConfig` has no `model` or `agent`. */
 export class IntentNoAgentError extends IntentError {}
 
 /** The agent finished with `failed`. Nothing was saved. */
@@ -41,3 +41,9 @@ export class IntentAgentFailedError extends IntentError {}
  * The test fails on purpose, and the next retry replays from a clean page.
  */
 export class IntentRewindError extends IntentError {}
+
+/** The judge evaluated a verification and found that it did not hold. */
+export class IntentVerificationError extends IntentError {}
+
+/** The judge could not evaluate the evidence. */
+export class IntentJudgeError extends IntentError {}

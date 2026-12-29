@@ -8,17 +8,18 @@ import {
 
 test("renders a step that can be read back", () => {
 	const source = renderStepFile({
+		kind: "do",
 		intent: 'say "hi"',
 		test: "cart > guest",
 		code: "await page.goto('/');\n\nawait page.reload();",
 	});
 
 	expect(source).toMatchInlineSnapshot(`
-		"// intent: "say \\"hi\\""
+		"// do: "say \\"hi\\""
 		// test: "cart > guest"
 		import type { StepContext } from "playwright-intent";
 
-		export default async function ({ page, context, request, expect, vars }: StepContext): Promise<void> {
+		export default async function ({ page, context, request, expect, vars }: StepContext) {
 			await page.goto('/');
 
 			await page.reload();
@@ -26,6 +27,7 @@ test("renders a step that can be read back", () => {
 		"
 	`);
 	expect(parseStepHeader(source)).toEqual({
+		kind: "do",
 		intent: 'say "hi"',
 		test: "cart > guest",
 	});
@@ -38,9 +40,9 @@ test("returns null for a file without a header", () => {
 test("reads back the statements it rendered", () => {
 	const code = 'await page.click("a");\n\nawait expect(page).toHaveURL("/");';
 
-	expect(parseStepCode(renderStepFile({ intent: "i", test: "t", code }))).toBe(
-		code,
-	);
+	expect(
+		parseStepCode(renderStepFile({ kind: "do", intent: "i", test: "t", code })),
+	).toBe(code);
 });
 
 const FOUR_LINES = [

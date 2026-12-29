@@ -14,7 +14,7 @@ Build on a prompt to teach the agent about your app, and you'll keep getting imp
 ```ts
 import { defaultPrompts } from "playwright-intent";
 
-// In use.intent
+// In use.intentConfig
 prompts: {
 	generate: `${defaultPrompts.generate}
 

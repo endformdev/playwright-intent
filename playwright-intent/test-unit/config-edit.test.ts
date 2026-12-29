@@ -40,7 +40,7 @@ test("the config from npm init playwright", () => {
 	expect(result.manual).toEqual([]);
 	expect(result.code).toMatchInlineSnapshot(`
 		"import { defineConfig, devices } from '@playwright/test';
-		import type { IntentOptions, IntentUseOptions } from 'playwright-intent';
+		import type { IntentConfig, IntentUseConfig } from 'playwright-intent';
 		import { allow, fileStore, refuse } from 'playwright-intent/file-store';
 		import fs from 'node:fs';
 		import path from 'node:path';
@@ -51,15 +51,15 @@ test("the config from npm init playwright", () => {
 		const envFile = path.join(__dirname, '.env');
 		if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
 
-		const intent = {
+		const intentConfig = {
 		  model: 'openai/gpt-6-luna',
 		  store: fileStore({ updates: { local: allow(), ci: refuse() } }),
-		} satisfies IntentOptions;
+		} satisfies IntentConfig;
 
 		/**
 		 * See https://playwright.dev/docs/test-configuration.
 		 */
-		export default defineConfig<IntentUseOptions>({
+		export default defineConfig<IntentUseConfig>({
 		  testDir: './tests',
 		  /* Run tests in files in parallel */
 		  fullyParallel: true,
@@ -70,10 +70,10 @@ test("the config from npm init playwright", () => {
 		  /* Opt out of parallel tests on CI. */
 		  workers: process.env.CI ? 1 : undefined,
 		  /* Reporter to use. See https://playwright.dev/docs/test-reporters */
-		  reporter: [['html'], ['playwright-intent/reporter', intent]],
+		  reporter: [['html'], ['playwright-intent/reporter', intentConfig]],
 		  /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
 		  use: {
-		    intent,
+		    intentConfig,
 		    /* Base URL to use in actions like \`await page.goto('')\`. */
 		    // baseURL: 'http://localhost:3000',
 
@@ -142,7 +142,7 @@ export default defineConfig({
 
 	expect(result.code).toMatchInlineSnapshot(`
 		"import { defineConfig, devices } from "@playwright/test";
-		import type { IntentOptions, IntentUseOptions } from "playwright-intent";
+		import type { IntentConfig, IntentUseConfig } from "playwright-intent";
 		import { allow, fileStore, refuse } from "playwright-intent/file-store";
 		import fs from "node:fs";
 		import path from "node:path";
@@ -150,15 +150,15 @@ export default defineConfig({
 		const envFile = path.join(import.meta.dirname, ".env");
 		if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
 
-		const intent = {
+		const intentConfig = {
 			model: "openai/gpt-6-luna",
 			store: fileStore({ updates: { local: allow(), ci: refuse() } }),
-		} satisfies IntentOptions;
+		} satisfies IntentConfig;
 
-		export default defineConfig<IntentUseOptions>({
+		export default defineConfig<IntentUseConfig>({
 			testDir: "./tests",
-			reporter: [["list"], ["html", { open: "never" }], ["playwright-intent/reporter", intent]],
-			use: { intent, baseURL: "http://localhost:3000" },
+			reporter: [["list"], ["html", { open: "never" }], ["playwright-intent/reporter", intentConfig]],
+			use: { intentConfig, baseURL: "http://localhost:3000" },
 		});
 		"
 	`);
@@ -175,7 +175,7 @@ export default defineConfig({
 
 	expect(result.code).toMatchInlineSnapshot(`
 		"import { defineConfig } from "@playwright/test";
-		import type { IntentOptions, IntentUseOptions } from "playwright-intent";
+		import type { IntentConfig, IntentUseConfig } from "playwright-intent";
 		import { allow, fileStore, refuse } from "playwright-intent/file-store";
 		import fs from "node:fs";
 		import path from "node:path";
@@ -183,16 +183,16 @@ export default defineConfig({
 		const envFile = path.join(import.meta.dirname, ".env");
 		if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
 
-		const intent = {
+		const intentConfig = {
 			model: "openai/gpt-6-luna",
 			store: fileStore({ updates: { local: allow(), ci: refuse() } }),
-		} satisfies IntentOptions;
+		} satisfies IntentConfig;
 
-		export default defineConfig<IntentUseOptions>({
+		export default defineConfig<IntentUseConfig>({
 			testDir: "./tests",
 			retries: 1,
-			reporter: [["list"], ["playwright-intent/reporter", intent]],
-			use: { intent }
+			reporter: [["list"], ["playwright-intent/reporter", intentConfig]],
+			use: { intentConfig }
 		});
 		"
 	`);
@@ -205,7 +205,7 @@ test("an empty config", () => {
 		).code,
 	).toMatchInlineSnapshot(`
 		"import { defineConfig } from '@playwright/test'
-		import type { IntentOptions, IntentUseOptions } from 'playwright-intent'
+		import type { IntentConfig, IntentUseConfig } from 'playwright-intent'
 		import { allow, fileStore, refuse } from 'playwright-intent/file-store'
 		import fs from 'node:fs'
 		import path from 'node:path'
@@ -213,14 +213,14 @@ test("an empty config", () => {
 		const envFile = path.join(import.meta.dirname, '.env')
 		if (fs.existsSync(envFile)) process.loadEnvFile(envFile)
 
-		const intent = {
+		const intentConfig = {
 			model: 'openai/gpt-6-luna',
 			store: fileStore({ updates: { local: allow(), ci: refuse() } }),
-		} satisfies IntentOptions
+		} satisfies IntentConfig
 
-		export default defineConfig<IntentUseOptions>({
-			reporter: [['list'], ['playwright-intent/reporter', intent]],
-			use: { intent },
+		export default defineConfig<IntentUseConfig>({
+			reporter: [['list'], ['playwright-intent/reporter', intentConfig]],
+			use: { intentConfig },
 		})
 		"
 	`);
@@ -235,9 +235,7 @@ export default defineConfig<TestOptions>({
 });
 `);
 
-	expect(result.code).toContain(
-		"defineConfig<TestOptions & IntentUseOptions>(",
-	);
+	expect(result.code).toContain("defineConfig<TestOptions & IntentUseConfig>(");
 });
 
 test("a typed config object", () => {
@@ -253,7 +251,7 @@ export default config;
 
 	expect(result.code).toMatchInlineSnapshot(`
 		"import type { PlaywrightTestConfig } from "@playwright/test";
-		import type { IntentOptions, IntentUseOptions } from "playwright-intent";
+		import type { IntentConfig, IntentUseConfig } from "playwright-intent";
 		import { allow, fileStore, refuse } from "playwright-intent/file-store";
 		import fs from "node:fs";
 		import path from "node:path";
@@ -261,14 +259,14 @@ export default config;
 		const envFile = path.join(import.meta.dirname, ".env");
 		if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
 
-		const intent = {
+		const intentConfig = {
 			model: "openai/gpt-6-luna",
 			store: fileStore({ updates: { local: allow(), ci: refuse() } }),
-		} satisfies IntentOptions;
+		} satisfies IntentConfig;
 
-		const config: PlaywrightTestConfig<IntentUseOptions> = {
-			use: { intent, trace: "on" },
-			reporter: [["list"], ["playwright-intent/reporter", intent]],
+		const config: PlaywrightTestConfig<IntentUseConfig> = {
+			use: { intentConfig, trace: "on" },
+			reporter: [["list"], ["playwright-intent/reporter", intentConfig]],
 		};
 
 		export default config;
@@ -299,15 +297,15 @@ module.exports = defineConfig({
 		const envFile = path.join(__dirname, ".env");
 		if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
 
-		/** @type {import("playwright-intent").IntentOptions} */
-		const intent = {
+		/** @type {import("playwright-intent").IntentConfig} */
+		const intentConfig = {
 			model: "openai/gpt-6-luna",
 			store: fileStore({ updates: { local: allow(), ci: refuse() } }),
 		};
 
 		module.exports = defineConfig({
-			reporter: [["dot"], ["playwright-intent/reporter", intent]],
-			use: { intent },
+			reporter: [["dot"], ["playwright-intent/reporter", intentConfig]],
+			use: { intentConfig },
 		});
 		"
 	`);
@@ -323,7 +321,7 @@ export default defineConfig({
 
 	expect(result.added).toEqual(["intent options", ".env loading"]);
 	expect(result.manual).toEqual([
-		`Add the intent reporter to reporter in playwright.config.ts, next to your own:\n\n  ["playwright-intent/reporter", intent],`,
+		`Add the intent reporter to reporter in playwright.config.ts, next to your own:\n\n  ["playwright-intent/reporter", intentConfig],`,
 	]);
 });
 
@@ -351,13 +349,13 @@ export default defineConfig({});
 test("an existing intent binding gets another name", () => {
 	const result = edit(`import { defineConfig } from "@playwright/test";
 
-const intent = "something else";
+const intentConfig = "something else";
 
 export default defineConfig({ use: {} });
 `);
 
 	expect(result.code).toContain("const intentOptions = {");
-	expect(result.code).toContain("use: { intent: intentOptions }");
+	expect(result.code).toContain("use: { intentConfig: intentOptions }");
 	expect(result.code).toContain(
 		'["playwright-intent/reporter", intentOptions]',
 	);
@@ -374,7 +372,7 @@ export default makeConfig();
 	expect(result.manual[0]).toContain("add the intent options by hand");
 });
 
-test("both a typed config variable and defineConfig get IntentUseOptions", () => {
+test("both a typed config variable and defineConfig get IntentUseConfig", () => {
 	const result =
 		edit(`import { defineConfig, type PlaywrightTestConfig } from "@playwright/test";
 
@@ -386,10 +384,10 @@ export default defineConfig(config);
 `);
 
 	expect(result.code).toContain(
-		"const config: PlaywrightTestConfig<IntentUseOptions> = {",
+		"const config: PlaywrightTestConfig<IntentUseConfig> = {",
 	);
 	expect(result.code).toContain(
-		"export default defineConfig<IntentUseOptions>(config);",
+		"export default defineConfig<IntentUseConfig>(config);",
 	);
 	expect(edit(result.code).code).toBe(result.code);
 });
@@ -405,10 +403,10 @@ export default defineConfig({
 
 	expect(result.added).toEqual(["intent options", "reporter", ".env loading"]);
 	expect(result.code).toContain(
-		"export default defineConfig<IntentUseOptions>({",
+		"export default defineConfig<IntentUseConfig>({",
 	);
 	expect(result.code).toContain(
-		"} satisfies PlaywrightTestConfig<IntentUseOptions>);",
+		"} satisfies PlaywrightTestConfig<IntentUseConfig>);",
 	);
 });
 
@@ -423,7 +421,7 @@ export default defineConfig({
 `);
 
 	expect(result.code).toContain('		// baseURL: "http://localhost:3000",');
-	expect(result.code).toContain("	use: {\n		intent,\n");
+	expect(result.code).toContain("	use: {\n		intentConfig,\n");
 });
 
 test("an existing path binding doesn't collide with node:path", () => {
@@ -452,31 +450,33 @@ module.exports = config;
 
 	expect(
 		result.code.indexOf('require("playwright-intent/file-store")'),
-	).toBeLessThan(result.code.indexOf("const intent = {"));
+	).toBeLessThan(result.code.indexOf("const intentConfig = {"));
 });
 
 test("comments don't skip edits, and unrelated model keys aren't gateway models", () => {
 	const commented = edit(`import { defineConfig } from "@playwright/test";
-// playwright-intent/reporter and IntentUseOptions
+// playwright-intent/reporter and IntentUseConfig
 export default defineConfig({ testDir: "./tests" });
 `);
-	expect(commented.code).toContain("defineConfig<IntentUseOptions>({");
-	expect(commented.code).toContain('["playwright-intent/reporter", intent]');
+	expect(commented.code).toContain("defineConfig<IntentUseConfig>({");
+	expect(commented.code).toContain(
+		'["playwright-intent/reporter", intentConfig]',
+	);
 
 	const customModel =
-		edit(`import { defineConfig, type IntentOptions, type IntentUseOptions } from "playwright-intent";
+		edit(`import { defineConfig, type IntentConfig, type IntentUseConfig } from "playwright-intent";
 import { allow, fileStore, refuse } from "playwright-intent/file-store";
 import "dotenv/config";
 
-const intent = {
+const intentConfig = {
 	model: customProvider("gpt"),
 	store: fileStore({ updates: { local: allow(), ci: refuse() } }),
-} satisfies IntentOptions;
+} satisfies IntentConfig;
 
-export default defineConfig<IntentUseOptions>({
+export default defineConfig<IntentUseConfig>({
 	metadata: { model: "device-x" },
-	reporter: [["list"], ["playwright-intent/reporter", intent]],
-	use: { intent },
+	reporter: [["list"], ["playwright-intent/reporter", intentConfig]],
+	use: { intentConfig },
 });
 `);
 	expect(customModel.model).toBeUndefined();

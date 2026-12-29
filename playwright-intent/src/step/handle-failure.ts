@@ -4,7 +4,8 @@ import type { DiagnoseOutcome, FailureDecision } from "../agent/agent";
 import { createAgentSession } from "../agent/session";
 import { IntentRewindError } from "../errors";
 import { lineInStack, readTestFile } from "../fixture/test-file";
-import type { TestScope } from "../fixture/test-scope";
+import { stepLabel } from "./step-path";
+import type { TestScope, FinishedStep } from "../fixture/test-scope";
 import { placeholderNames } from "./intent-text";
 import { recordChange } from "./record-change";
 import type { StepContext } from "./run-step";
@@ -12,10 +13,7 @@ import { saveStep } from "./save-step";
 import { actedBeforeLine } from "./step-file";
 
 /** A replayed step, kept on the scope until it finishes. */
-export interface RunningStep {
-	key: string;
-	intent: string;
-	code: string;
+export interface RunningStep extends FinishedStep {
 	line: number | undefined;
 	/** Set once the step file has loaded and its code has started. */
 	started: boolean;
@@ -51,7 +49,8 @@ export async function handleStepFailure(
 		step,
 		context: step.context,
 		error: errorMessage(error),
-		pageUnchanged: leftPageUnchanged(scope, step, error),
+		pageUnchanged:
+			step.kind === "verify" || leftPageUnchanged(scope, step, error),
 	});
 
 	if (result.outcome === "continue") return result.code;
@@ -112,17 +111,19 @@ async function diagnoseFailure(
 			async () =>
 				agent.diagnose(
 					{
+						kind: step?.kind,
 						intent,
 						testTitle: scope.testTitle,
 						testFile: await readTestFile(scope, step?.line),
 						variableNames: placeholderNames(intent),
-						previousSteps: scope.finishedSteps.map((done) => done.intent),
+						previousSteps: scope.finishedSteps.map(stepLabel),
 						limits: scope.limits,
 						location: step ? "step" : "outside",
 						error,
 						code: step?.code,
 						pageUnchanged,
-						steps: scope.finishedSteps.map(({ intent, code }) => ({
+						steps: scope.finishedSteps.map(({ kind, intent, code }) => ({
+							kind,
 							intent,
 							code,
 						})),
@@ -132,7 +133,7 @@ async function diagnoseFailure(
 							error,
 						}),
 					},
-					createAgentSession(context, scope.session),
+					createAgentSession(context, scope.session, step?.kind),
 				),
 			{ box: true },
 		);
@@ -167,12 +168,7 @@ async function applyDecision(
 				report(scope, `The agent can't repair code outside a step${because}`);
 				return { outcome: "failed" };
 			}
-			const source = await saveStep(
-				scope,
-				step.key,
-				step.intent,
-				decision.code,
-			);
+			const source = await saveStep(scope, step, decision.code);
 			await recordChange(scope, {
 				kind: "write",
 				key: step.key,
@@ -194,8 +190,8 @@ async function applyDecision(
 
 		case "regenerate": {
 			const known = step ? [...scope.finishedSteps, step] : scope.finishedSteps;
-			const named = known.filter(({ intent }) =>
-				decision.steps.includes(intent),
+			const named = known.filter((candidate) =>
+				decision.steps.includes(stepLabel(candidate)),
 			);
 			if (named.length === 0) {
 				report(

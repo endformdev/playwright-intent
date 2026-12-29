@@ -44,9 +44,9 @@ export interface ConfigEdit {
 
 interface ConfigTarget {
 	object: Node;
-	/** The top-level statement the object is in, where `intent` must be ready. */
+	/** The top-level statement the object is in, where `intentConfig` must be ready. */
 	statement: Node;
-	/** Where the config's type takes `IntentUseOptions`. */
+	/** Where the config's type takes `IntentUseConfig`. */
 	typeSlots: Node[];
 }
 
@@ -100,7 +100,7 @@ export function editConfig(input: ConfigEditInput): ConfigEdit {
 
 	const bound = topLevelNames(body);
 	const existingOptions = findIntentOption(target.object);
-	const newName = freshName("intent", "intentOptions", bound);
+	const newName = freshName("intentConfig", "intentOptions", bound);
 	const optionsName = existingOptions
 		? optionsReference(existingOptions)
 		: newName;
@@ -111,7 +111,7 @@ export function editConfig(input: ConfigEditInput): ConfigEdit {
 	let useAddition: string | undefined;
 
 	if (!existingOptions) {
-		if (typed) typeNames.push("IntentOptions");
+		if (typed) typeNames.push("IntentConfig");
 		importLines.push(
 			requireSyntax
 				? `const { allow, fileStore, refuse } = require(${q("playwright-intent/file-store")})${semi}`
@@ -152,7 +152,8 @@ export function editConfig(input: ConfigEditInput): ConfigEdit {
 			`${declaration(newName, modelCode, typed, style)}\n\n`,
 		);
 
-		const useEntry = newName === "intent" ? "intent" : `intent: ${newName}`;
+		const useEntry =
+			newName === "intentConfig" ? "intentConfig" : `intentConfig: ${newName}`;
 		const use = findProperty(target.object, "use");
 		if (!use) {
 			useAddition = `use: { ${useEntry} }`;
@@ -172,7 +173,7 @@ export function editConfig(input: ConfigEditInput): ConfigEdit {
 	if (!hasReporter(ast)) {
 		if (!optionsName) {
 			manual.push(
-				`Pass the same options as use.intent to the reporter in ${fileName(file)}:\n\n  reporter: [["list"], ["playwright-intent/reporter", intent]],`,
+				`Pass the same options as use.intentConfig to the reporter in ${fileName(file)}:\n\n  reporter: [["list"], ["playwright-intent/reporter", intentConfig]],`,
 			);
 		} else {
 			const entry = `[${q("playwright-intent/reporter")}, ${optionsName}]`;
@@ -216,22 +217,22 @@ export function editConfig(input: ConfigEditInput): ConfigEdit {
 		let addedUseType = false;
 		for (const slot of target.typeSlots) {
 			const first = slot.typeParameters?.params?.[0] as Node | undefined;
-			if (first && hasTypeReference(first, "IntentUseOptions")) continue;
+			if (first && hasTypeReference(first, "IntentUseConfig")) continue;
 			if (first) {
 				if (first.type === "TSUnionType") {
 					edits.insert(start(first), "(");
-					edits.insert(end(first), ") & IntentUseOptions");
+					edits.insert(end(first), ") & IntentUseConfig");
 				} else {
-					edits.insert(end(first), " & IntentUseOptions");
+					edits.insert(end(first), " & IntentUseConfig");
 				}
 			} else {
 				const after =
 					slot.type === "CallExpression" ? slot.callee : slot.typeName;
-				edits.insert(end(after), "<IntentUseOptions>");
+				edits.insert(end(after), "<IntentUseConfig>");
 			}
 			addedUseType = true;
 		}
-		if (addedUseType) typeNames.push("IntentUseOptions");
+		if (addedUseType) typeNames.push("IntentUseConfig");
 	}
 
 	const neededTypes = typeNames.filter((name) => !bound.has(name));
@@ -315,20 +316,20 @@ export function configSnippet(choice: ModelChoice): string {
 		: "";
 	return `import fs from "node:fs";
 import path from "node:path";${providerImport}
-import type { IntentOptions, IntentUseOptions } from "playwright-intent";
+import type { IntentConfig, IntentUseConfig } from "playwright-intent";
 import { allow, fileStore, refuse } from "playwright-intent/file-store";
 
 const envFile = path.join(import.meta.dirname, ".env"); // __dirname in CommonJS
 if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
 
-const intent = {
+const intentConfig = {
 	model: ${modelCode},
 	store: fileStore({ updates: { local: allow(), ci: refuse() } }),
-} satisfies IntentOptions;
+} satisfies IntentConfig;
 
-export default defineConfig<IntentUseOptions>({
-	reporter: [["list"], ["playwright-intent/reporter", intent]],
-	use: { intent },
+export default defineConfig<IntentUseConfig>({
+	reporter: [["list"], ["playwright-intent/reporter", intentConfig]],
+	use: { intentConfig },
 });`;
 }
 
@@ -349,11 +350,11 @@ function declaration(
 		`const ${name} = {`,
 		`${i}model: ${modelCode},`,
 		`${i}store: fileStore({ updates: { local: allow(), ci: refuse() } }),`,
-		`}${typed ? " satisfies IntentOptions" : ""}${semi}`,
+		`}${typed ? " satisfies IntentConfig" : ""}${semi}`,
 	];
 	if (!typed) {
 		lines.unshift(
-			`/** @type {import(${quoted("playwright-intent", style)}).IntentOptions} */`,
+			`/** @type {import(${quoted("playwright-intent", style)}).IntentConfig} */`,
 		);
 	}
 	return lines.join("\n");
@@ -588,11 +589,11 @@ function hasReporter(ast: Node): boolean {
 	return found;
 }
 
-/** The `intent` property in top-level `use` or a project's `use`. */
+/** The `intentConfig` property in top-level `use` or a project's `use`. */
 function findIntentOption(object: Node): Node | undefined {
 	const use = findProperty(object, "use");
 	if (use?.type === "ObjectProperty" && use.value.type === "ObjectExpression") {
-		const found = findProperty(use.value, "intent");
+		const found = findProperty(use.value, "intentConfig");
 		if (found) return found;
 	}
 	const projects = findProperty(object, "projects");
@@ -607,7 +608,7 @@ function findIntentOption(object: Node): Node | undefined {
 				projectUse?.type === "ObjectProperty" &&
 				projectUse.value.type === "ObjectExpression"
 			) {
-				const found = findProperty(projectUse.value, "intent");
+				const found = findProperty(projectUse.value, "intentConfig");
 				if (found) return found;
 			}
 		}

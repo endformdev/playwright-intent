@@ -11,8 +11,8 @@ test("reads the titles of nested describes and the test", () => {
 	const call = callAt(`
 		test.describe("cart", () => {
 			test.describe.serial("guest", () => {
-				test("checkout", async ({ ai }) => {
-					await ai.do("add the |{item}", { item: "shirt" });
+				test("checkout", async ({ intent }) => {
+					await intent.do("add the |{item}", { item: "shirt" });
 				});
 			});
 		});`);
@@ -26,14 +26,16 @@ test("reads the titles of nested describes and the test", () => {
 
 test("finds the call from its do", () => {
 	expect(
-		callAt(`test("checkout", async ({ ai }) => { await ai.d|o("pay"); });`),
+		callAt(
+			`test("checkout", async ({ intent }) => { await intent.d|o("pay"); });`,
+		),
 	).toMatchObject({ intent: "pay", titles: ["checkout"], onIntent: false });
 });
 
 test("finds a call on another page", () => {
 	expect(
 		callAt(
-			`test("checkout", async ({ ai, page }) => { await ai(page).do("p|ay"); });`,
+			`test("checkout", async ({ intent, page }) => { await intent.on(page).do("p|ay"); });`,
 		),
 	).toMatchObject({ intent: "pay", titles: ["checkout"] });
 });
@@ -41,9 +43,9 @@ test("finds a call on another page", () => {
 test("skips steps, anonymous describes and test modifiers like Playwright does", () => {
 	const call = callAt(`
 		test.describe(() => {
-			test.only("checkout", { tag: "@cart" }, async ({ ai }) => {
+			test.only("checkout", { tag: "@cart" }, async ({ intent }) => {
 				await test.step("pay", async () => {
-					await ai.do("p|ay");
+					await intent.do("p|ay");
 				});
 			});
 		});`);
@@ -54,13 +56,13 @@ test("skips steps, anonymous describes and test modifiers like Playwright does",
 test("has no titles when a run decides them", () => {
 	const inLoop = callAt(`
 		for (const size of ["s", "m"]) {
-			test(\`buy \${size}\`, async ({ ai }) => { await ai.do("p|ay"); });
+			test(\`buy \${size}\`, async ({ intent }) => { await intent.do("p|ay"); });
 		}`);
 	const inHook = callAt(`
-		test.beforeEach(async ({ ai }) => { await ai.do("p|ay"); });
+		test.beforeEach(async ({ intent }) => { await intent.do("p|ay"); });
 		test("checkout", async () => {});`);
 	const inHelper = callAt(`
-		export async function pay(ai) { await ai.do("p|ay"); }`);
+		export async function pay(intent) { await intent.do("p|ay"); }`);
 
 	expect(inLoop?.titles).toBeNull();
 	expect(inHook?.titles).toBeNull();
@@ -68,8 +70,16 @@ test("has no titles when a run decides them", () => {
 });
 
 test("ignores anything that isn't an intent", () => {
-	expect(callAt(`ai.do(int|ent);`)).toBeUndefined();
-	expect(callAt(`ai.run("p|ay");`)).toBeUndefined();
+	expect(callAt(`intent.do(int|ent);`)).toBeUndefined();
+	expect(callAt(`intent.run("p|ay");`)).toBeUndefined();
 	expect(callAt(`a|i.do("pay");`)).toBeUndefined();
-	expect(callAt(`ai.do("pay", { item: "sh|irt" });`)).toBeUndefined();
+	expect(callAt(`intent.do("pay", { item: "sh|irt" });`)).toBeUndefined();
+});
+
+test("recognises verify on another page", () => {
+	expect(callAt('intent.on(other).ver|ify("paid")')).toMatchObject({
+		kind: "verify",
+		intent: "paid",
+		onIntent: false,
+	});
 });

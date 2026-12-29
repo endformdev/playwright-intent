@@ -1,6 +1,6 @@
-export interface StepHeader {
-	/** The exact intent. A mismatch means the intent changed: a cache miss. */
-	intent: string;
+import type { Step } from "./step-path";
+
+export interface StepHeader extends Step {
 	/** The exact test. A mismatch means two tests collided: a loud error. */
 	test: string;
 }
@@ -11,26 +11,36 @@ export interface StepSource extends StepHeader {
 }
 
 /** Line numbers in this file match what `renderStepFile` writes. */
-const FIRST_CODE_LINE = 6;
+export const FIRST_CODE_LINE = 6;
 
-const HEADER = /^\/\/ intent: (.+)\n\/\/ test: (.+)\n/;
+const HEADER = /^\/\/ (do|verify): (.+)\n\/\/ test: (.+)\n/;
 
 /** Blank lines, comments, assertions, and locators kept for later. */
 const READ_ONLY_LINE = /^($|\/\/|(await )?expect[.(]|const \w+ = page\.)/;
 
 /** Line numbers in this file are what traces and error snippets show. */
-export function renderStepFile({ intent, test, code }: StepSource): string {
+export function renderStepFile({
+	kind,
+	intent,
+	test,
+	code,
+}: StepSource): string {
 	const body = code
 		.trim()
 		.split("\n")
 		.map((line) => (line ? `\t${line}` : line))
 		.join("\n");
 
-	return `// intent: ${JSON.stringify(intent)}
+	const verify = kind === "verify";
+	const type = verify ? "VerifyContext" : "StepContext";
+	const fields = verify
+		? "page, expect, vars"
+		: "page, context, request, expect, vars";
+	return `// ${kind}: ${JSON.stringify(intent)}
 // test: ${JSON.stringify(test)}
-import type { StepContext } from "playwright-intent";
+import type { ${type} } from "playwright-intent";
 
-export default async function ({ page, context, request, expect, vars }: StepContext): Promise<void> {
+export default async function ({ ${fields} }: ${type}) {
 ${body}
 }
 `;
@@ -38,11 +48,10 @@ ${body}
 
 /** The statements in a step file, undoing what `renderStepFile` added. */
 export function parseStepCode(source: string): string {
-	const start = source.indexOf("Promise<void> {\n");
-	if (start === -1) return "";
 	return source
-		.slice(start + "Promise<void> {\n".length, source.lastIndexOf("\n}"))
+		.slice(0, source.lastIndexOf("\n}"))
 		.split("\n")
+		.slice(FIRST_CODE_LINE - 1)
 		.map((line) => line.replace(/^\t/, ""))
 		.join("\n");
 }
@@ -67,8 +76,9 @@ export function parseStepHeader(source: string): StepHeader | null {
 	if (!match) return null;
 	try {
 		return {
-			intent: JSON.parse(match[1]!) as string,
-			test: JSON.parse(match[2]!) as string,
+			kind: match[1] as Step["kind"],
+			intent: JSON.parse(match[2]!) as string,
+			test: JSON.parse(match[3]!) as string,
 		};
 	} catch {
 		return null;

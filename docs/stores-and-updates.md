@@ -12,7 +12,7 @@ A store decides where steps live, and whether the agent may change them.
 A store always needs `updates`, because a change that nobody keeps is lost. A step generated on a CI machine disappears with it, unless you've decided what should happen. `updates` decides whether the agent may change steps, and what keeps its changes:
 
 - `allow()` lets the agent write missing steps and diagnose failing ones, and leaves its changes on disk for you to review and commit.
-- `refuse()` never calls the model. A missing step fails the test, and a failing step fails like any other test.
+- `refuse()` disables generation and diagnosis. Verification evidence can still go to the judge. A missing step fails the test, and a failing step fails like any other test.
 - `commit()` and `propose()` let the agent make changes and deliver them to the pull request. See [Regenerating intent steps in CI](#regenerating-intent-steps-in-ci).
 
 Pass one policy to use it everywhere, or `{ local, ci }` to choose by whether the `CI` environment variable is set:
@@ -28,16 +28,17 @@ To regenerate steps, delete their files from `.intent`, and the next run writes 
 
 ## Replay mode
 
-Set `mode: "replay"` on your shared `intent` options, or run with `PLAYWRIGHT_INTENT_MODE=replay`, to execute stored steps only without ever invoking the model:
+Use `replay` to run stored steps without generating or repairing code. A verification that returns evidence still calls the configured model on every attempt. Use `no-model` to forbid all model calls. A verification that needs a judge will fail in that mode, even when its code is cached.
 
 ```bash
 PLAYWRIGHT_INTENT_MODE=replay npx playwright test
+PLAYWRIGHT_INTENT_MODE=no-model npx playwright test
 ```
 
-- `PLAYWRIGHT_INTENT_MODE` takes precedence over `use.intent.mode` (valid values: `"auto"`, `"replay"`).
-- In replay mode, the `updates` policy is overridden to read-only: missing steps fail immediately and failing steps fail without running diagnosis.
+- `PLAYWRIGHT_INTENT_MODE` takes precedence over `use.intentConfig.mode` (valid values: `"auto"`, `"replay"`, `"no-model"`).
+- In both modes, the `updates` policy is overridden to read-only: missing steps fail immediately and failing steps fail without running diagnosis.
 - The reporter still runs `store.prepare()` (so a remote store downloads its cached steps before tests run) and skips `store.deliver()`.
-- Put `mode` on the shared `intent` options passed to both `use.intent` and `playwright-intent/reporter`. For sharded runs merged with `playwright merge-reports`, replay attempts are marked so empty runs won't settle open proposals, and you can also pass `PLAYWRIGHT_INTENT_MODE=replay` to `merge-reports`.
+- Put `mode` on the shared `intentConfig` object passed to both `use.intentConfig` and `playwright-intent/reporter`. For sharded runs merged with `playwright merge-reports`, replay attempts are marked so empty runs won't settle open proposals, and you can also pass `PLAYWRIGHT_INTENT_MODE=replay` to `merge-reports`.
 
 ## Regenerating intent steps in CI
 
@@ -46,18 +47,18 @@ PLAYWRIGHT_INTENT_MODE=replay npx playwright test
 - `commit()` adds one commit to the pull request, and the test passes. The bot's commit needs its CI run approved.
 - `propose()` leaves a comment with a patch to paste, and the test stays red until it's applied.
 
-The reporter needs the same options as `use.intent`, as in the [quick start](../README.md#quick-start). Keep `retries` at 1 or more, because the agent sometimes needs a clean page to carry on from:
+The reporter needs the same options as `use.intentConfig`, as in the [quick start](../README.md#quick-start). Keep `retries` at 1 or more, because the agent sometimes needs a clean page to carry on from:
 
 ```ts
-const intent = {
+const intentConfig = {
 	model: "openai/gpt-6-luna",
 	store: fileStore({ updates: { local: allow(), ci: commit() } }),
-} satisfies IntentOptions;
+} satisfies IntentConfig;
 
-export default defineConfig<IntentUseOptions>({
+export default defineConfig<IntentUseConfig>({
 	retries: 1,
-	reporter: [["list"], ["playwright-intent/reporter", intent]],
-	use: { intent },
+	reporter: [["list"], ["playwright-intent/reporter", intentConfig]],
+	use: { intentConfig },
 });
 ```
 
@@ -92,19 +93,19 @@ Pull requests from forks and Dependabot get a read-only token and no secrets, so
 ```ts
 import { remoteStore, shared } from "playwright-intent/remote-store";
 
-const intent = {
+const intentConfig = {
 	model: "openai/gpt-6-luna",
 	store: remoteStore({
 		url: "https://intent-cache.example.com",
 		token: process.env.INTENT_CACHE_TOKEN,
 		updates: shared(),
 	}),
-} satisfies IntentOptions;
+} satisfies IntentConfig;
 
-export default defineConfig<IntentUseOptions>({
+export default defineConfig<IntentUseConfig>({
 	retries: 1,
-	reporter: [["list"], ["playwright-intent/reporter", intent]],
-	use: { intent },
+	reporter: [["list"], ["playwright-intent/reporter", intentConfig]],
+	use: { intentConfig },
 });
 ```
 

@@ -72,7 +72,9 @@ flow.describe("updates", () => {
 	flow("a config without a store fails loudly", async ({ project }) => {
 		const run = await project.run({ withoutStore: true });
 
-		expect(run.test(CHECKOUT_TEST).errors[0]).toContain("Set use.intent.store");
+		expect(run.test(CHECKOUT_TEST).errors[0]).toContain(
+			"Set use.intentConfig.store",
+		);
 	});
 
 	flow(
@@ -87,7 +89,7 @@ flow.describe("updates", () => {
 
 			expect(run.exitCode).toBe(1);
 			expect(run.output).toContain(
-				"pass the reporter the same options as use.intent",
+				"pass the reporter the same options as use.intentConfig",
 			);
 		},
 	);

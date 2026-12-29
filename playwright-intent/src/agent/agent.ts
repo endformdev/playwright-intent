@@ -1,3 +1,5 @@
+import type { Step, StepKind } from "../step/step-path";
+
 /**
  * The boundary between this library and whatever makes decisions.
  *
@@ -52,7 +54,7 @@ export interface TestFile {
 	/** Relative to the Playwright config. */
 	path: string;
 	source: string;
-	/** The line of this `ai.do` call, when it can be found. */
+	/** The line of this `intent.do` call, when it can be found. */
 	line?: number;
 }
 
@@ -60,14 +62,16 @@ export interface StepTask {
 	intent: string;
 	testTitle: string;
 	testFile: TestFile;
-	/** Variable names only. Values passed to `ai.do` aren't sent to the agent. */
+	/** Variable names only. Values passed to `intent.do` aren't sent to the agent. */
 	variableNames: string[];
 	/** Intents that already ran in this attempt, in order. */
 	previousSteps: string[];
 	limits: { maxTurns: number; timeoutMs: number };
 }
 
-export type GenerateTask = StepTask;
+export interface GenerateTask extends StepTask {
+	kind: StepKind;
+}
 
 /** `transcript` is attached to the test, to show how the agent got there. */
 export type GenerateOutcome =
@@ -85,6 +89,7 @@ export type GenerateOutcome =
 	| { status: "failed"; message: string; transcript?: string };
 
 export interface DiagnoseTask extends StepTask {
+	kind?: StepKind;
 	/** `outside` means the test failed in hand-written code after the steps. */
 	location: "step" | "outside";
 	error: string;
@@ -92,8 +97,8 @@ export interface DiagnoseTask extends StepTask {
 	/** Whether the failed step ran nothing that could change the page. */
 	pageUnchanged: boolean;
 	/** The code of the steps that finished before the failure. */
-	steps: { intent: string; code: string }[];
-	/** Text returned by `use.intent.context`. */
+	steps: (Step & { code: string })[];
+	/** Text returned by `use.intentConfig.context`. */
 	extraContext?: string;
 }
 

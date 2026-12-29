@@ -7,7 +7,7 @@ import { createTestScope } from "../src/fixture/test-scope";
 import {
 	INTENT_MODE_ENV,
 	type IntentMode,
-	type IntentOptions,
+	type IntentConfig,
 	resolveIntentMode,
 } from "../src/options";
 import IntentReporter from "../src/reporter/reporter";
@@ -29,7 +29,7 @@ describe("resolveIntentMode", () => {
 		expect(resolveIntentMode(undefined, {})).toBe("auto");
 	});
 
-	test("uses use.intent.mode when env is unset or empty", () => {
+	test("uses use.intentConfig.mode when env is unset or empty", () => {
 		expect(resolveIntentMode("replay", {})).toBe("replay");
 		expect(resolveIntentMode("replay", { [INTENT_MODE_ENV]: "   " })).toBe(
 			"replay",
@@ -37,7 +37,7 @@ describe("resolveIntentMode", () => {
 		expect(resolveIntentMode("auto", {})).toBe("auto");
 	});
 
-	test("prefers PLAYWRIGHT_INTENT_MODE over use.intent.mode", () => {
+	test("prefers PLAYWRIGHT_INTENT_MODE over use.intentConfig.mode", () => {
 		expect(resolveIntentMode("auto", { [INTENT_MODE_ENV]: "replay" })).toBe(
 			"replay",
 		);
@@ -64,7 +64,7 @@ describe("replay mode in createTestScope", () => {
 		const store = fakeStore({
 			updates: () => ({ refused: false, delivered: true, awaitsReview: true }),
 		});
-		const options: IntentOptions = {
+		const options: IntentConfig = {
 			mode: "replay",
 			agent: fakeAgent(),
 			store,
@@ -127,7 +127,7 @@ describe("replay mode in IntentReporter", () => {
 		expect(deliver).not.toHaveBeenCalled();
 	});
 
-	test("skips store.deliver when mode: replay is only set under use.intent", async () => {
+	test("skips store.deliver when mode: replay is only set under use.intentConfig", async () => {
 		const deliver = vi.fn(async () => {});
 		const store = fakeStore({ deliver });
 		const reporter = new IntentReporter({ store });
@@ -135,7 +135,7 @@ describe("replay mode in IntentReporter", () => {
 			configFile: "/tmp/intent-test/playwright.config.ts",
 			rootDir: "/tmp/intent-test",
 			shard: null,
-			projects: [{ use: { intent: { mode: "replay", store } } }],
+			projects: [{ use: { intentConfig: { mode: "replay", store } } }],
 		} as unknown as FullConfig;
 
 		reporter.onBegin(config, { allTests: () => [] } as never);
@@ -144,7 +144,7 @@ describe("replay mode in IntentReporter", () => {
 		expect(deliver).not.toHaveBeenCalled();
 	});
 
-	test("skips store.deliver when merged attempts carry the replay marker without env or use.intent", async () => {
+	test("skips store.deliver when merged attempts carry the replay marker without env or use.intentConfig", async () => {
 		const deliver = vi.fn(async () => {});
 		const store = fakeStore({ deliver });
 		const reporter = new IntentReporter({ store });
@@ -186,7 +186,7 @@ describe("replay mode in IntentReporter", () => {
 			configFile: "/tmp/intent-test/playwright.config.ts",
 			rootDir: "/tmp/intent-test",
 			shard: null,
-			projects: [{ use: { intent: { store } } }],
+			projects: [{ use: { intentConfig: { store } } }],
 		} as unknown as FullConfig;
 
 		expect(() =>
@@ -234,3 +234,21 @@ function fakeTestInfo(): TestInfo {
 		titlePath: ["tests/example.spec.ts", "example test"],
 	} as unknown as TestInfo;
 }
+
+test("no-model overrides the config and skips delivery", async () => {
+	process.env[INTENT_MODE_ENV] = "no-model";
+	const deliver = vi.fn(async () => {});
+	const store = fakeStore({ deliver });
+	const scope = createTestScope(
+		{ mode: "auto", model: "mock", store },
+		fakeTestInfo(),
+		{} as APIRequestContext,
+		{ actionTimeout: 0, testIdAttribute: "data-testid" },
+	);
+	expect(scope.mode).toBe("no-model");
+	expect(scope.model).toBeUndefined();
+	expect(scope.agent).toBeNull();
+	expect(scope.updates.refused).toBe(true);
+	await new IntentReporter({ store }).onEnd();
+	expect(deliver).not.toHaveBeenCalled();
+});

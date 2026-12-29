@@ -9,33 +9,38 @@
 	<a href="LICENSE"><img src="https://img.shields.io/npm/l/playwright-intent" alt="license" /></a>
 </p>
 
-<p align="center">
-	<picture>
-		<source media="(prefers-color-scheme: dark)" srcset="docs/assets/animations/overview-dark.webp" />
-		<img src="docs/assets/animations/overview-light.webp" width="100%" alt="A Playwright test's steps become one ai.do intent. The agent writes the step once as a TypeScript file, it's reviewed in a pull request, and later runs replay it without AI. When the app changes, the agent repairs the step and commits the fix." />
-	</picture>
-</p>
-
 ---
 
-Write Playwright steps in plain language. An agent turns each one into TypeScript once, and every later run replays that code like any other Playwright test.
+Write Playwright steps in plain language. An agent writes reviewable TypeScript for each step. Later runs replay that code. Verifications that return evidence ask the model for a fresh judgment on every run.
 
 ```ts
 import { test } from "playwright-intent";
 
-test("checkout", async ({ page, ai }) => {
+test("checkout", async ({ page, intent }) => {
 	await page.goto("/shop");
-	await ai.do("add the cheapest shirt to the cart");
-	await ai.do("check out as {email}", { email: "ada@example.com" });
+	await intent.do("add the cheapest shirt to the cart");
+	await intent.verify("the cart contains one item");
+	await intent.do("check out as {email}", { email: "ada@example.com" });
+	await intent.verify("the confirmation message has a friendly tone");
 });
 ```
 
+Use `intent.do` to interact and `intent.verify` to check the result. Both use the test's page by default. Use `intent.on(otherPage).verify("the receipt is visible")` for another tab.
+
+## When does a verification call the model?
+
+The agent prefers a Playwright assertion that runs locally, such as a cart count. For a subjective check like tone, the generated code might instead return the confirmation text. Review the saved `verify-*.ts` file to see what leaves the browser. Returned evidence goes to the configured model even with `refuse()` or `mode: "replay"`. Set `PLAYWRIGHT_INTENT_MODE=no-model` to forbid model calls. Any step that needs one will fail.
+
 ## How it works
 
-- **Intent:** the text you pass to `ai.do`. Use `{name}` for anything that varies, and pass the values as the second argument.
+- **Intent:** the text you pass to `intent.do` or `intent.verify`. Use `{name}` for anything that varies, and pass the values as the second argument.
 - **Step:** the TypeScript generated for an intent, saved as a file you can read and review. Changing an intent generates a new step.
-- **Agent:** explores the live page and writes the step. It sees your test file and the page it's working on. Values you pass to `ai.do` aren't included in its instructions, but they can reach it through page content once they've been typed or displayed.
+- **Agent:** explores the live page and writes the step. It sees your test file and the page it's working on. Runtime placeholder values aren't included in its instructions, but they can reach it through page content once they've been typed or displayed.
 - **Store:** where steps live, and whether the agent may change them.
+
+## Upgrading from 0.x
+
+Replace the `ai` fixture with `intent`, change `ai(page)` to `intent.on(page)` and rename `use.intent` to `use.intentConfig`. Use the config types below. Regenerate your steps from scratch in a run that allows updates. The new cache uses `do-` and `verify-` filenames. Old steps are not migrated.
 
 ## Quick start
 
@@ -53,25 +58,25 @@ The options it adds look like this:
 // playwright.config.ts
 import {
 	defineConfig,
-	type IntentOptions,
-	type IntentUseOptions,
+	type IntentConfig,
+	type IntentUseConfig,
 } from "playwright-intent";
 import { allow, fileStore, refuse } from "playwright-intent/file-store";
 
-const intent = {
+const intentConfig = {
 	model: "openai/gpt-6-luna",
 	store: fileStore({ updates: { local: allow(), ci: refuse() } }),
-} satisfies IntentOptions;
+} satisfies IntentConfig;
 
-export default defineConfig<IntentUseOptions>({
-	reporter: [["list"], ["playwright-intent/reporter", intent]],
-	use: { intent },
+export default defineConfig<IntentUseConfig>({
+	reporter: [["list"], ["playwright-intent/reporter", intentConfig]],
+	use: { intentConfig },
 });
 ```
 
 `init` asks where the model comes from: Vercel AI Gateway, which takes one key for models from every provider, or your own OpenAI, Anthropic or Google key. Bedrock, Azure, Vertex AI, OpenRouter and self-hosted models are set up by hand, as [Models](docs/models.md) shows.
 
-Add the provider's key to `.env`, like `AI_GATEWAY_API_KEY`. Then write a step with `ai.do`, run your tests as usual, and commit the new `.intent` folder.
+Add the provider's key to `.env`, like `AI_GATEWAY_API_KEY`. Then write a step with `intent.do`, run your tests as usual, and commit the new `.intent` folder.
 
 ## Documentation
 

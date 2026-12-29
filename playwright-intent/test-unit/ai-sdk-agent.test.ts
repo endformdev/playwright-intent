@@ -380,9 +380,13 @@ test("ends Model thinking OTel span before executing tools and suppresses fetch 
 });
 
 const TASK: GenerateTask = {
+	kind: "do",
 	intent: "open the menu",
 	testTitle: "menu",
-	testFile: { path: "menu.spec.ts", source: "await ai.do('open the menu');" },
+	testFile: {
+		path: "menu.spec.ts",
+		source: "await intent.do('open the menu');",
+	},
 	variableNames: [],
 	previousSteps: [],
 	limits: { maxTurns: 10, timeoutMs: 10_000 },

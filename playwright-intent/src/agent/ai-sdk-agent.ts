@@ -525,7 +525,7 @@ function truncate(text: string, maxChars: number): string {
 	return `${text.slice(0, maxChars - 1)}…`;
 }
 
-function modelIdFor(model: LanguageModel): string {
+export function modelIdFor(model: LanguageModel): string {
 	return typeof model === "string" ? model : model.modelId;
 }
 
@@ -533,7 +533,7 @@ function modelIdFor(model: LanguageModel): string {
  * Maps an AI SDK model to an OpenTelemetry `gen_ai.provider.name` value, using
  * well-known GenAI semantic convention names when applicable.
  */
-function providerNameFor(model: LanguageModel): string {
+export function providerNameFor(model: LanguageModel): string {
 	if (typeof model === "string") {
 		const prefix = model.includes("/") ? model.split("/")[0] : "";
 		return normalizeProviderName(prefix || "gateway");

@@ -93,12 +93,12 @@ test("component tests and other runners are left alone", () => {
 	expect(rewrite(vitest)).toBe(vitest);
 });
 
-test("a fixture or option called ai or intent is a conflict", () => {
+test("a fixture or option called intentConfig or intent is a conflict", () => {
 	const scan = scanCode(
 		`import { test as base } from "@playwright/test";
 
 export const test = base.extend({
-	ai: async ({ page }, use) => use(page),
+	intentConfig: async ({ page }, use) => use(page),
 	intent: ["mine", { option: true }],
 	other: async ({}, use) => use(1),
 });
@@ -106,25 +106,25 @@ export const test = base.extend({
 		"fixtures.ts",
 	);
 	expect(scan.conflicts).toEqual([
-		{ file: "fixtures.ts", line: 4, name: "ai" },
+		{ file: "fixtures.ts", line: 4, name: "intentConfig" },
 		{ file: "fixtures.ts", line: 5, name: "intent" },
 	]);
 
 	const staticValue = scanCode(
 		`import { test as base } from "@playwright/test";
 
-export const test = base.extend<{ ai: string }>({ ai: "mine" });
+export const test = base.extend<{ intentConfig: string }>({ intentConfig: "mine" });
 `,
 		"static.ts",
 	);
 	expect(staticValue.conflicts).toEqual([
-		{ file: "static.ts", line: 3, name: "ai" },
+		{ file: "static.ts", line: 3, name: "intentConfig" },
 	]);
 });
 
-test("an ai property that isn't a Playwright fixture isn't a conflict", () => {
+test("an intentConfig property that isn't a Playwright fixture isn't a conflict", () => {
 	const schema = scanCode(
-		`const schema = z.object({}).extend({ ai: z.string() });\n`,
+		`const schema = z.object({}).extend({ intentConfig: z.string() });\n`,
 		"schema.ts",
 	);
 	expect(schema.conflicts).toEqual([]);
@@ -133,10 +133,10 @@ test("an ai property that isn't a Playwright fixture isn't a conflict", () => {
 		`import { test as base } from "vitest";
 
 const test = base.extend({
-	ai: async ({}, use) => use("mock"),
+	intentConfig: async ({}, use) => use("mock"),
 });
 `,
-		"ai.test.ts",
+		"intentConfig.test.ts",
 	);
 	expect(vitest.conflicts).toEqual([]);
 });

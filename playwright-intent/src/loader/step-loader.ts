@@ -36,6 +36,6 @@ function isStepUrl(url: string): boolean {
 	return (
 		url.startsWith("file:") &&
 		url.includes(STEP_PATH_SEGMENT) &&
-		url.endsWith(".ts")
+		new URL(url).pathname.endsWith(".ts")
 	);
 }

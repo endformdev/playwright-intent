@@ -1,12 +1,13 @@
 import type { Page, test as base } from "@playwright/test";
 import { registerStepLoader } from "../loader/step-loader";
-import type { IntentUseOptions } from "../options";
+import type { IntentUseConfig } from "../options";
 import { handleTestFailure } from "../step/handle-failure";
 import type { StepVariables } from "../step/intent-text";
 import {
 	failPassedProposal,
 	startProposalTracking,
 } from "../step/record-change";
+import type { StepKind } from "../step/step-path";
 import { runStep } from "../step/run-step";
 import { REPLAY_ATTACHMENT } from "../store/change-record";
 import { callLineIn } from "./test-file";
@@ -21,35 +22,37 @@ export interface IntentActions {
 	 *   sees any value written in the test file.
 	 */
 	do(intent: string, vars?: StepVariables): Promise<void>;
+	/** Check the page without interacting. Returned evidence is judged on every run. */
+	verify(intent: string, vars?: StepVariables): Promise<void>;
 }
 
-/** `ai.do(...)` uses the test's page, and `ai(page).do(...)` picks another. */
-export interface Ai extends IntentActions {
-	(page: Page): IntentActions;
+/** `intent.do(...)` uses the test's page, and `intent.on(page).do(...)` picks another. */
+export interface Intent extends IntentActions {
+	on(page: Page): IntentActions;
 }
 
 export interface IntentFixtures {
-	ai: Ai;
+	intent: Intent;
 }
 
-/** Adds the `ai` fixture to any test, so it composes with `mergeTests`. */
+/** Adds the `intent` fixture to any test, so it composes with `mergeTests`. */
 export function createIntentTest<T extends typeof base>(testBase: T) {
 	registerStepLoader();
 
-	return testBase.extend<IntentUseOptions & IntentFixtures>({
-		intent: [undefined, { option: true }],
+	return testBase.extend<IntentUseConfig & IntentFixtures>({
+		intentConfig: [undefined, { option: true }],
 
-		ai: async (
-			{ page, request, intent, actionTimeout, testIdAttribute },
+		intent: async (
+			{ page, request, intentConfig, actionTimeout, testIdAttribute },
 			use,
 			testInfo,
 		) => {
-			const scope = createTestScope(intent, testInfo, request, {
+			const scope = createTestScope(intentConfig, testInfo, request, {
 				actionTimeout,
 				testIdAttribute,
 			});
 
-			if (scope.mode === "replay") {
+			if (scope.mode !== "auto") {
 				await testInfo.attach(REPLAY_ATTACHMENT, {
 					contentType: "text/plain",
 					body: "replay",
@@ -58,17 +61,18 @@ export function createIntentTest<T extends typeof base>(testBase: T) {
 
 			await startProposalTracking(scope);
 
-			const actionsFor = (target: Page): IntentActions => ({
-				do: (text, vars = {}) => {
-					const line = callLineIn(testInfo.file);
-					return testBase.step(`ai: ${text}`, () =>
-						runStep(scope, target, text, vars, line),
-					);
-				},
-			});
-
-			const ai = Object.assign(actionsFor, actionsFor(page));
-			await use(ai);
+			const on = (target: Page): IntentActions => {
+				const step =
+					(kind: StepKind) =>
+					(intent: string, vars: StepVariables = {}) => {
+						const line = callLineIn(testInfo.file);
+						return testBase.step(`intent.${kind}: ${intent}`, () =>
+							runStep(scope, target, { kind, intent }, vars, line),
+						);
+					};
+				return { do: step("do"), verify: step("verify") };
+			};
+			await use({ ...on(page), on });
 
 			await handleTestFailure(scope, page);
 			await failPassedProposal(scope);

@@ -16,7 +16,7 @@ export function allow(): UpdatePolicy {
 	return { name: "allow" };
 }
 
-/** Never runs the agent, so a missing step fails the test. */
+/** Disables generation and diagnosis. Evidence can still be judged. */
 export function refuse(): UpdatePolicy {
 	return { name: "refuse" };
 }

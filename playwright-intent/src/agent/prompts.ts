@@ -2,10 +2,11 @@
  * Everything the built-in agent's model reads.
  *
  * `defaultPrompts` is policy: what good work looks like. You can extend or
- * replace it with `use.intent.prompts`. The tools are the contract with the
+ * replace it with `use.intentConfig.prompts`. The tools are the contract with the
  * library and can't be changed, so everything needed to use them correctly
  * belongs in their descriptions, not in the prompts.
  */
+import { stepLabel } from "../step/step-path";
 import type { JSONSchema7 } from "ai";
 import type {
 	DiagnoseTask,
@@ -31,7 +32,7 @@ const STEP_CODE_RULES = `- Use \`getByTestId\` when an element has a test id, be
 - Keep the code in a straight line, with no \`if\`, \`try\` or \`.catch\`. A step should fail when the app doesn't behave the same way, not adapt to it.
 - Wait for conditions, never for a fixed time. Don't use \`force: true\` or \`dispatchEvent\`.
 - Include only what the step needs, not your exploration. Put each statement on its own line.
-- Before finishing, run every assertion in the final code exactly as you'll save it, and fix any that fail.`;
+- Before finishing, run every assertion in the final code exactly as you'll save it, and fix mistakes in your code. Never weaken a check to match a broken app.`;
 
 const GENERATE_PROMPT = `You turn one natural-language step of a Playwright test into code.
 
@@ -39,7 +40,7 @@ You work on a real browser page, which is already where the test has left it. Us
 
 The code you finish with is saved and replayed in later test runs without you, on a fresh page, so:
 - Do exactly what the step says. The test file shows what happens around the step, so leave later work to it, and leave the page where the following code expects it.
-- End with an \`expect\` that proves this step happened. Leave the test's own assertions to the test, and don't copy values from the test file unless the step names them.
+- For actions, use \`expect\` when needed to confirm progress or readiness. A final assertion is optional. Leave the test's own assertions to the test, and don't copy values from the test file unless the step names them.
 ${STEP_CODE_RULES}
 
 If the app looks broken, or the step asks for something that isn't there, call \`fail\` and say why. Don't work around it.`;
@@ -60,7 +61,7 @@ ${STEP_CODE_RULES}`;
 
 /**
  * The built-in instructions, to read, build on or replace with
- * `use.intent.prompts`.
+ * `use.intentConfig.prompts`.
  *
  * @see https://github.com/endformdev/playwright-intent/blob/main/playwright-intent/src/agent/prompts.ts
  */
@@ -69,7 +70,7 @@ export const defaultPrompts: Readonly<IntentPrompts> = {
 	diagnose: DIAGNOSE_PROMPT,
 };
 
-const RUN_CODE_DESCRIPTION = `Playwright statements to run now, as the body of an async function with \`page\`, \`context\`, \`request\`, \`expect\` and \`vars\` in scope. Nothing is shared between runs except the browser. \`return\` a value or use \`console.log\` to see something. Actions time out after ${EXPLORATION_ACTION_TIMEOUT_MS / 1_000} seconds.`;
+const RUN_CODE_DESCRIPTION = `Playwright statements to run now, as the body of an async function with \`page\`, \`expect\` and \`vars\` in scope. Actions also receive \`context\` and \`request\`. Nothing is shared between runs except the browser. \`return\` a value or use \`console.log\` to see something. Actions time out after ${EXPLORATION_ACTION_TIMEOUT_MS / 1_000} seconds.`;
 
 const SAVED_CODE_DESCRIPTION =
 	"The statements to save, written the same way as for `run`.";
@@ -109,7 +110,7 @@ const REGENERATE_SCHEMA = {
 		steps: {
 			type: "array",
 			items: { type: "string" },
-			description: "The exact text of each step to redo.",
+			description: "The exact step label including its do: or verify: prefix.",
 		},
 		reason: { type: "string", description: REASON_DESCRIPTION },
 	},
@@ -211,9 +212,14 @@ export const LOOP_TEXT = {
 /** Only the latest output matters, and pages can log a lot. */
 const MAX_CONSOLE_LINES = 20;
 
+const VERIFY_RULES = `This is a read-only verification. Use only page, expect and vars. Never interact, navigate, use evaluate or make requests.
+Prefer deterministic Playwright assertions, including calculations over page data. Use a hard expect and return nothing.
+Only when the criterion requires judgment, return the smallest relevant evidence (text, JSON data or screenshot buffers). Every returned value, even false, goes to a separate judge on every run. Never return your own verdict. Wait for the evidence to be ready and omit unrelated or sensitive content. The final code runs on this page too.`;
+
 export function describeTask(task: GenerateTask): string {
 	return [
-		`Step: ${task.intent}`,
+		`Step: ${stepLabel(task)}`,
+		task.kind === "verify" ? VERIFY_RULES : "",
 		`Test: ${task.testTitle}`,
 		task.variableNames.length > 0
 			? `Variables: ${task.variableNames.map((name) => `vars.${name}`).join(", ")}`
@@ -227,12 +233,13 @@ export function describeTask(task: GenerateTask): string {
 
 export function describeFailure(task: DiagnoseTask): string {
 	const steps = task.steps.map(
-		({ intent, code }) => `Step: ${intent}\n${code}`,
+		(step) => `Step: ${stepLabel(step)}\n${step.code}`,
 	);
 	return [
 		task.location === "step"
-			? `A saved step failed: ${task.intent}\n\nIts code:\n${task.code}\n\nThis step ${task.pageUnchanged ? "failed before it did anything to the page" : "may have changed the page before it failed"}.`
+			? `A saved step failed: ${task.kind}: ${task.intent}\n\nIts code:\n${task.code}\n\nThis step ${task.pageUnchanged ? "failed before it did anything to the page" : "may have changed the page before it failed"}.`
 			: "A line of the hand-written test failed, after its steps ran.",
+		task.kind === "verify" ? VERIFY_RULES : "",
 		`Error:\n${task.error}`,
 		`Test: ${task.testTitle}`,
 		steps.length > 0

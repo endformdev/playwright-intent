@@ -1,9 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
-import { parseStepCode } from "../../playwright-intent/src/step/step-file";
+import {
+	FIRST_CODE_LINE,
+	parseStepCode,
+} from "../../playwright-intent/src/step/step-file";
 import {
 	INTENT_DIRECTORY,
 	slugify,
+	stepFileName,
 	stepKey,
 } from "../../playwright-intent/src/step/step-path";
 import type { IntentCall } from "./intent-call";
@@ -25,19 +29,19 @@ export interface StepFile {
  */
 export function findSteps(
 	testPath: string,
-	call: Pick<IntentCall, "intent" | "titles">,
+	call: Pick<IntentCall, "intent" | "titles" | "kind">,
 ): StepFile[] {
 	const root = intentRoot(path.dirname(testPath));
 	if (!root) return [];
 	const testFile = path.relative(path.dirname(root), testPath);
 
 	if (call.titles) {
-		const key = stepKey({ testFile, titles: call.titles, intent: call.intent });
+		const key = stepKey({ ...call, testFile, titles: call.titles });
 		const step = readStep(root, key);
 		if (step) return [step];
 	}
 
-	const name = `${slugify(call.intent)}.ts`;
+	const name = stepFileName(call);
 	const keys = fs
 		.readdirSync(root, { recursive: true, encoding: "utf8" })
 		.filter((file) => path.basename(file) === name)
@@ -66,11 +70,11 @@ function readStep(root: string, key: string): StepFile | undefined {
 	if (!fs.existsSync(stepPath)) return undefined;
 
 	const source = fs.readFileSync(stepPath, "utf8");
-	const header = source.indexOf("Promise<void> {\n");
+
 	return {
 		path: stepPath,
 		key,
 		code: parseStepCode(source).trim(),
-		codeLine: header === -1 ? 0 : source.slice(0, header).split("\n").length,
+		codeLine: FIRST_CODE_LINE - 1,
 	};
 }

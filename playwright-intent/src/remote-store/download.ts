@@ -72,7 +72,7 @@ export function waitForDownload(env: NodeJS.ProcessEnv): Promise<void> {
 		return Promise.reject(
 			new IntentConfigError(
 				"remoteStore downloads steps from playwright-intent/reporter, so add " +
-					`the reporter and pass it the same options as use.intent:\n\n${CONFIG_EXAMPLE}`,
+					`the reporter and pass it the same options as use.intentConfig:\n\n${CONFIG_EXAMPLE}`,
 			),
 		);
 	}

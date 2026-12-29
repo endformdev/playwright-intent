@@ -1,4 +1,6 @@
 import { stripTypeScriptTypes } from "node:module";
+import { verifyContext } from "../step/read-only";
+import type { StepKind } from "../step/step-path";
 import type { StepContext } from "../step/run-step";
 import type { AgentSession, RunResult } from "./agent";
 import { observePage } from "./observe";
@@ -24,7 +26,9 @@ const AsyncFunction = (async () => {}).constructor as new (
 export function createAgentSession(
 	context: StepContext,
 	{ actionTimeout, testIdAttribute }: SessionOptions,
+	kind: StepKind | undefined,
 ): AgentSession {
+	const bindings = kind === "verify" ? verifyContext(context) : context;
 	return {
 		observe: () => observePage(context.page, testIdAttribute),
 
@@ -40,7 +44,7 @@ export function createAgentSession(
 					"{ page, context, request, expect, vars, console }",
 					stripTypeScriptTypes(code),
 				);
-				const value = await run({ ...context, console: capturedConsole });
+				const value = await run({ ...bindings, console: capturedConsole });
 				if (value !== undefined) result.value = String(value);
 			} catch (error) {
 				result.ok = false;

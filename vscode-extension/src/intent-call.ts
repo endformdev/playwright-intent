@@ -1,7 +1,8 @@
 import ts from "typescript";
 
-/** An `ai.do` call found in the source, with what its step key needs. */
+/** An `intent.do` call found in the source, with what its step key needs. */
 export interface IntentCall {
+	kind: "do" | "verify";
 	/** The intent template, with placeholders left in. */
 	intent: string;
 	/** Describe titles then the test title, or null when only a run knows them. */
@@ -17,7 +18,7 @@ const HOOKS = new Set(["beforeEach", "afterEach", "beforeAll", "afterAll"]);
 const TEST_MODIFIERS = new Set(["only", "skip", "fixme", "fail"]);
 
 /**
- * The `ai.do` call at `offset`, when it's on the `do` or on the intent. This
+ * The `intent.do` call at `offset`, when it's on the `do` or on the intent. This
  * only reads syntax, so a `.do("...")` on anything else matches too. That's
  * harmless, because it only leads somewhere when a step has that intent.
  */
@@ -43,7 +44,7 @@ export function findIntentCall(
 	const [intent] = call.arguments;
 	if (
 		!ts.isPropertyAccessExpression(callee) ||
-		callee.name.text !== "do" ||
+		(callee.name.text !== "do" && callee.name.text !== "verify") ||
 		!intent ||
 		!ts.isStringLiteralLike(intent) ||
 		(node !== intent && node !== callee.name)
@@ -52,6 +53,7 @@ export function findIntentCall(
 	}
 
 	return {
+		kind: callee.name.text,
 		intent: intent.text,
 		titles: titlesAround(call),
 		start: intent.getStart(sourceFile),

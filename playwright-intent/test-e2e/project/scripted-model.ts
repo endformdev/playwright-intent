@@ -3,7 +3,7 @@ import { MockLanguageModelV4 } from "ai/test";
 
 /** One model response: the tool it calls next. */
 export interface ModelTurn {
-	tool: "run" | "look" | "finish" | "fail";
+	tool: "run" | "look" | "finish" | "fail" | "repair";
 	input: Record<string, unknown>;
 }
 
@@ -11,7 +11,7 @@ export interface ModelTurn {
 export type ModelFailure = { throws: string } | { hangs: true };
 
 export interface ModelScript {
-	turns: (ModelTurn | ModelFailure)[];
+	turns: (ModelTurn | ModelFailure | { verdict: unknown })[];
 	limits?: { maxTurns?: number; timeoutMs?: number };
 }
 
@@ -61,6 +61,14 @@ export function createScriptedModel(script: ModelScript) {
 				});
 			}
 
+			if ("verdict" in turn) {
+				return {
+					content: [{ type: "text", text: JSON.stringify(turn.verdict) }],
+					finishReason: { unified: "stop", raw: undefined },
+					usage: USAGE,
+					warnings: [],
+				};
+			}
 			return {
 				content: [
 					{
