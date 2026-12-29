@@ -169,7 +169,14 @@ async function applyDecision(
 				report(scope, `The agent can't repair code outside a step${because}`);
 				return { outcome: "failed" };
 			}
-			const source = await saveStep(scope, step, decision.code);
+			if (step.kind === "verify" && !canContinue) {
+				report(
+					scope,
+					`Could not run the repair for ${label}. Kept the original verification.`,
+				);
+				return { outcome: "failed" };
+			}
+			const source = await saveStep(scope, step.context, step, decision);
 			await recordChange(scope, {
 				kind: "write",
 				key: step.key,

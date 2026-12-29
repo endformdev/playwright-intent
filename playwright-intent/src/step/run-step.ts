@@ -5,7 +5,6 @@ import {
 	type Page,
 	test,
 } from "@playwright/test";
-import { judge } from "../agent/judge";
 import { createAgentSession } from "../agent/session";
 import {
 	IntentAgentFailedError,
@@ -18,16 +17,15 @@ import {
 } from "../errors";
 import { readTestFile } from "../fixture/test-file";
 import type { TestScope } from "../fixture/test-scope";
-import { stepModuleUrl } from "../loader/step-loader";
 import { INTENT_MODE_ENV } from "../options";
 import { materializeStep } from "../store/local-files";
+import { executeStep } from "./execute-step";
 import { handleStepFailure } from "./handle-failure";
 import {
 	assertVariablesMatch,
 	placeholderNames,
 	type StepVariables,
 } from "./intent-text";
-import { verifyContext } from "./read-only";
 import { recordChange } from "./record-change";
 import { saveStep } from "./save-step";
 import { parseStepBody, parseStepHeader } from "./step-file";
@@ -48,8 +46,6 @@ interface StepCall extends Step {
 	key: string;
 	line: number | undefined;
 }
-
-type StepFunction = (context: StepContext | VerifyContext) => Promise<unknown>;
 
 /** Without `actionTimeout`, a stale locator would wait for the test timeout. */
 const DIAGNOSED_ACTION_TIMEOUT_MS = 15_000;
@@ -122,25 +118,6 @@ async function readStep(
 	return header.kind === kind && header.intent === intent ? source : null;
 }
 
-async function executeStep(
-	scope: TestScope,
-	context: StepContext,
-	call: StepCall,
-	running?: { started: boolean },
-) {
-	const file = scope.localPath(call.key);
-	const execute = (await import(stepModuleUrl(file))).default as StepFunction;
-	if (running) running.started = true;
-	if (call.kind === "do") {
-		await execute(context);
-		return;
-	}
-	const evidence = await execute(verifyContext(context));
-	if (evidence !== undefined) {
-		await judge(scope, call.intent, evidence);
-	}
-}
-
 /** Returns the code that ended up doing the step. */
 async function replayStep(
 	scope: TestScope,
@@ -153,7 +130,7 @@ async function replayStep(
 	await materializeStep(file, source);
 
 	if (!scope.agent) {
-		await executeStep(scope, context, call);
+		await executeStep(scope, context, call, file);
 		return code;
 	}
 
@@ -164,13 +141,11 @@ async function replayStep(
 		actionTimeout || DIAGNOSED_ACTION_TIMEOUT_MS,
 	);
 	try {
-		await executeStep(scope, context, call, running);
+		await executeStep(scope, context, call, file, running);
 		return code;
 	} catch (error) {
 		context.context.setDefaultTimeout(actionTimeout || 0);
-		const repaired = await handleStepFailure(scope, running, error);
-		if (call.kind === "verify") await executeStep(scope, context, call);
-		return repaired;
+		return await handleStepFailure(scope, running, error);
 	} finally {
 		context.context.setDefaultTimeout(actionTimeout || 0);
 		scope.currentStep = null;
@@ -241,7 +216,7 @@ async function generateStep(
 		);
 	}
 
-	const source = await saveStep(scope, call, outcome.code);
+	const source = await saveStep(scope, context, call, outcome);
 	await recordChange(scope, { kind: "write", key, cause: "generate", source });
 
 	if (outcome.page === "dirty") {
@@ -249,16 +224,6 @@ async function generateStep(
 			`Saved .intent/${key}, but the page can't continue from here. ` +
 				"A retry, or the next run, will replay it from a clean page.",
 		);
-	}
-	// Actions already ran during exploration. Only the final verification
-	// function determines whether to use the judge.
-	if (kind === "verify") {
-		try {
-			await executeStep(scope, context, call);
-		} catch (error) {
-			scope.diagnosed = true;
-			throw error;
-		}
 	}
 	return outcome.code;
 }

@@ -1,3 +1,4 @@
+import { renderStepFile } from "../../src/step/step-file";
 import { expect, flow } from "../harness/flow";
 import type { Project } from "../harness/project";
 import type { ModelTurn } from "../project/scripted-model";
@@ -6,6 +7,8 @@ const file = "tests/verify.spec.ts";
 const files = [file];
 const name = "shop";
 const criterion = "the shop has a welcoming heading";
+const key =
+	"tests/verify.spec.ts/shop/verify-the-shop-has-a-welcoming-heading.ts";
 const heading = 'page.getByRole("heading")';
 const pass = { verdict: { passed: true, reason: "A welcoming greeting." } };
 const fail = { verdict: { passed: false, reason: "Only a title." } };
@@ -24,8 +27,17 @@ test("${name}", async ({ page, intent }) => {
 	);
 }
 
-function finish(code: string): ModelTurn {
-	return { tool: "finish", input: { code, page: "ready" } };
+function cached(code: string) {
+	return renderStepFile({
+		kind: "verify",
+		intent: criterion,
+		test: name,
+		code,
+	});
+}
+
+function finish(code: string, page = "ready"): ModelTurn {
+	return { tool: "finish", input: { code, page } };
 }
 
 flow(
@@ -68,10 +80,62 @@ flow(
 		await project.scriptModel({
 			turns: [finish(`await expect(${heading}).toHaveText("Welcome");`)],
 		});
-		const run = await project.run({ files });
+		const run = await project.run({ files, updates: "propose" });
 		expect(run.exitCode).toBe(1);
 		expect(run.test(name).errors[0]).toContain("toHaveText(expected) failed");
+		expect(run.test(name).attachments).toContain(
+			`attempted verification: ${criterion}`,
+		);
+		expect(run.test(name).changes).toEqual([]);
+		expect(await project.stepFiles()).toEqual([]);
 		expect(await project.modelCalls()).toHaveLength(1);
+	},
+);
+
+flow(
+	"a retry regenerates a rejected check and uploads only the passing code",
+	async ({ createProject, cacheApi }) => {
+		const project = await createProject({ cacheApi });
+		await setup(project);
+		const code = `await expect(${heading}).toHaveText("Shop");`;
+		await project.scriptModel({
+			turns: [finish('return "Shop";'), fail, finish(code)],
+		});
+		const run = await project.run({ files, ci: true, retries: 1 });
+		const result = run.test(name);
+		expect(result.attempts, run.output).toEqual(["failed", "passed"]);
+		expect(result.errors[0]).toContain(fail.verdict.reason);
+		expect(result.attachments).toContain(
+			`attempted verification: ${criterion}`,
+		);
+		expect(result.changes).toMatchObject([
+			{ attempt: 1, kind: "write", cause: "generate", key },
+		]);
+		expect(await cacheApi.steps()).toEqual({ [key]: cached(code) });
+		expect(await project.modelCalls()).toHaveLength(3);
+	},
+);
+
+flow("a dirty page cannot validate a new verification", async ({ project }) => {
+	await setup(project);
+	await project.scriptModel({ turns: [finish('return "Shop";', "dirty")] });
+	const run = await project.run({ files });
+	expect(run.test(name).errors[0]).toContain("No verification was saved");
+	expect(await project.stepFiles()).toEqual([]);
+	expect(await project.modelCalls()).toHaveLength(1);
+});
+
+flow(
+	"a failing soft assertion leaves no verification behind",
+	async ({ project }) => {
+		await setup(project);
+		await project.scriptModel({ turns: [finish("expect.soft(1).toBe(2);")] });
+		const run = await project.run({ files });
+		expect(run.exitCode).toBe(1);
+		expect(run.test(name).attachments).toContain(
+			`attempted verification: ${criterion}`,
+		);
+		expect(await project.stepFiles()).toEqual([]);
 	},
 );
 
@@ -131,38 +195,41 @@ flow(
 		});
 		const run = await project.run({ files });
 		expect(run.test(name).errors[0]).toContain("Could not judge");
+		expect(await project.stepFiles()).toEqual([]);
 		expect(await project.modelCalls()).toHaveLength(2);
 	},
 );
 
 flow(
-	"a repaired verification runs its new code and judges the result",
+	"only a passing repair replaces an existing verification",
 	async ({ project }) => {
 		await setup(project);
-		await project.scriptModel({
-			turns: [
-				finish(
-					'await expect(page.getByRole("link")).toHaveText("Add blue shirt");',
-				),
-				{
-					tool: "repair",
-					input: {
-						code: 'return await page.getByRole("link").innerText();',
-						reason: "Changed link",
-						page: "ready",
-					},
-				},
-				fail,
-			],
+		const original = cached(
+			'await expect(page.getByRole("link")).toHaveText("Add blue shirt");',
+		);
+		await project.writeStep(key, original);
+		const code = 'return await page.getByRole("link").innerText();';
+		const repair: ModelTurn = {
+			tool: "repair",
+			input: { code, reason: "Changed link", page: "ready" },
+		};
+		await project.scriptModel({ turns: [repair, fail, repair, pass] });
+		const result = await project.run({
+			files,
+			shop: "renamed-add-link",
+			updates: "propose",
 		});
-		expect((await project.run({ files })).exitCode).toBe(0);
-		const result = await project.run({ files, shop: "renamed-add-link" });
 		expect(result.test(name).errors[0], result.output).toContain(
 			fail.verdict.reason,
 		);
+		expect(result.test(name).changes).toEqual([]);
+		expect(await project.readStep(key)).toBe(original);
+		const next = await project.run({ files, shop: "renamed-add-link" });
+		expect(next.exitCode, next.output).toBe(0);
+		expect(await project.readStep(key)).toBe(cached(code));
 		const calls = await project.modelCalls();
-		expect(calls).toHaveLength(3);
-		expect(calls[2]).toContain("Buy blue shirt");
+		expect(calls).toHaveLength(4);
+		expect(calls[1]).toContain("Buy blue shirt");
 	},
 );
 
@@ -170,6 +237,8 @@ flow(
 	"the guard blocks interaction during exploration, generation and replay",
 	async ({ project }) => {
 		await setup(project);
+		const code =
+			'const links = await page.getByRole("link").all(); await links[0].click();';
 		await project.scriptModel({
 			turns: [
 				{
@@ -180,13 +249,13 @@ flow(
 					tool: "run",
 					input: { code: "await page.evaluate(() => document.body.remove());" },
 				},
-				finish(
-					'const links = await page.getByRole("link").all(); await links[0].click();',
-				),
+				finish(code),
 			],
 		});
 		const first = await project.run({ files });
 		expect(first.test(name).errors[0]).toContain("intent.verify is read-only");
+		expect(await project.stepFiles()).toEqual([]);
+		await project.writeStep(key, cached(code));
 		const replay = await project.run({ files, mode: "replay" });
 		expect(replay.test(name).errors[0]).toContain("intent.verify is read-only");
 		const calls = await project.modelCalls();
@@ -271,8 +340,10 @@ flow(
 		expect(generated.test(name).errors[0]).toContain(
 			"requires use.intentConfig.model",
 		);
-		const cached = await project.run({ files, updates: "refuse" });
-		expect(cached.test(name).errors[0]).toContain(
+		expect(await project.stepFiles()).toEqual([]);
+		await project.writeStep(key, cached('return "Shop";'));
+		const replay = await project.run({ files, updates: "refuse" });
+		expect(replay.test(name).errors[0]).toContain(
 			"requires use.intentConfig.model",
 		);
 		expect(await project.agentCalls()).toHaveLength(1);
@@ -283,9 +354,10 @@ flow(
 	"invalid evidence is repairable, and a repaired assertion still has to pass",
 	async ({ project }) => {
 		await setup(project);
+		const invalid = 'return new Map([["heading", "Shop"]]);';
 		await project.scriptModel({
 			turns: [
-				finish('return new Map([["heading", "Shop"]]);'),
+				finish(invalid),
 				{
 					tool: "repair",
 					input: {
@@ -298,10 +370,13 @@ flow(
 		});
 		const first = await project.run({ files });
 		expect(first.test(name).errors[0]).toContain("Return JSON data");
+		expect(await project.stepFiles()).toEqual([]);
+		await project.writeStep(key, cached(invalid));
 		const second = await project.run({ files });
 		expect(second.test(name).errors[0]).toContain(
 			"toHaveText(expected) failed",
 		);
+		expect(await project.readStep(key)).toBe(cached(invalid));
 		expect(await project.modelCalls()).toHaveLength(2);
 	},
 );

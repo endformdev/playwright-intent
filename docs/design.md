@@ -125,13 +125,15 @@ The generation and diagnosis prompts live in `src/agent/prompts.ts`. The two pro
 
 Each task includes the test file as it is on disk, with the line of the current step, so the agent can see the hand-written code around a step. The file isn't filtered, so values written in the test reach the model. Secrets belong in environment variables.
 
-| Outcome           | Saved | Test                          |
-| ----------------- | ----- | ----------------------------- |
-| `solved`, `ready` | Yes   | Continues                     |
-| `solved`, `dirty` | Yes   | Fails, and a retry replays it |
-| `failed`          | No    | Fails                         |
+| Outcome           | `intent.do`                            | `intent.verify`                                      |
+| ----------------- | -------------------------------------- | ---------------------------------------------------- |
+| `solved`, `ready` | Save and continue                      | Run the verification and save it only if it passes   |
+| `solved`, `dirty` | Save and fail so a retry can replay it | Fail without saving so a retry can generate it again |
+| `failed`          | Fail without saving                    | Fail without saving                                  |
 
-The first normal replay exercises the complete saved action. Verification code runs immediately after saving. A failed verification stays on disk for inspection, and a later run can diagnose a broken assertion or invalid evidence.
+Actions already took place during exploration. The first normal replay exercises the complete saved action.
+
+For a new or repaired verification, the runner executes the final TypeScript in Playwright's output directory for this attempt. It uses the same loader, read-only page and judge as replay. Only a passing verification reaches the store or produces a change for review. If the check fails, the report includes the attempted code. A failed repair leaves the previous file intact.
 
 ## Regenerating steps
 
@@ -143,12 +145,14 @@ Configuration lives only in `playwright.config.ts`, in the intent options passed
 
 Retries are the only rewind, because a fixture can't restart a test. Unless the store's `updates` stop it, the agent diagnoses each failure on the live page and returns one decision:
 
-| Decision          | Cache               | Test                           |
-| ----------------- | ------------------- | ------------------------------ |
-| `repair`, `ready` | Replaces the step   | Continues                      |
-| `repair`, `dirty` | Replaces the step   | Fails, and a retry replays it  |
-| `regenerate`      | Deletes named steps | Fails, and a retry redoes them |
-| `fail`            | No change           | Fails with the diagnosis       |
+| Decision          | `intent.do`                                        | `intent.verify`                               |
+| ----------------- | -------------------------------------------------- | --------------------------------------------- |
+| `repair`, `ready` | Replace the step                                   | Replace the step only after the repair passes |
+| `repair`, `dirty` | Replace the step and fail so a retry can replay it | Keep the original and fail                    |
+| `regenerate`      | Delete named steps and fail                        | Delete named steps and fail                   |
+| `fail`            | Keep the original and fail                         | Keep the original and fail                    |
+
+A retry generates deleted steps again. A repair suggested during teardown cannot run a verification on the live page, so the runner keeps the existing verification.
 
 `use.intentConfig.context` adds text to the diagnosis, like Endform's failure history.
 
@@ -172,7 +176,7 @@ With `allow()` or `refuse()` none of this happens: there are no records, and no 
 
 In CI, `refuse()` stays red until someone reruns locally, and `allow()` goes green on code nobody reviewed that's lost with the machine. `commit()` and `propose()` make CI produce a fix someone can review.
 
-Saved changes follow the same rule as any other run: `ready` carries on in the same attempt, and `dirty` fails it so a retry can replay from a clean page. A change is delivered if its test ended up passing. Its code may not have been replayed as a whole yet, so the next CI run on the branch is what replays it.
+A change is delivered if its test ended up passing. The next CI run on the branch may be the first to replay a saved action in full. Every saved verification has already passed once.
 
 | Policy      | Once the test passes                          | Run                    |
 | ----------- | --------------------------------------------- | ---------------------- |

@@ -27,6 +27,8 @@ test("checkout", async ({ page, intent }) => {
 
 Use `intent.do` to interact and `intent.verify` to check the result. Both use the test's page by default. Use `intent.on(otherPage).verify("the receipt is visible")` for another tab.
 
+A new or repaired verification has to pass before Intent saves it. If it fails, you can inspect the attempted code in the Playwright report. A failed repair keeps the previous file intact.
+
 ## When does a verification call the model?
 
 The agent prefers a Playwright assertion that runs locally, such as a cart count. For a subjective check like tone, the generated code might instead return the confirmation text. Review the saved `verify-*.ts` file to see what leaves the browser. Returned evidence goes to the configured model even with `refuse()` or `mode: "replay"`. Set `PLAYWRIGHT_INTENT_MODE=no-model` to forbid model calls. Any step that needs one will fail.
