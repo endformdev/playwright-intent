@@ -13,7 +13,7 @@ export function activate(context: vscode.ExtensionContext): void {
 	context.subscriptions.push(
 		vscode.languages.registerDefinitionProvider(LANGUAGES, {
 			provideDefinition(document, position) {
-				// TypeScript already answers for `do`, and two answers open a peek.
+				// TypeScript already answers for method names, and two answers open a peek.
 				const found = intentAt(document, position);
 				if (!found?.call.onIntent) return undefined;
 

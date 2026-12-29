@@ -202,14 +202,202 @@ flow(
 		await setup(
 			project,
 			`const other = await page.context().newPage();
- await other.setContent("<h1>Another page</h1>");
+ await intent.on(other).do("show the other heading");
  await intent.on(other).verify("heading is {title}", { title: "Another page" });`,
 		);
 		await project.scriptModel({
-			turns: [finish(`await expect(${heading}).toHaveText(vars.title);`)],
+			turns: [
+				{
+					tool: "run",
+					input: { code: 'await page.setContent("<h1>Another page</h1>");' },
+				},
+				finish('await page.setContent("<h1>Another page</h1>");'),
+				finish(`await expect(${heading}).toHaveText(vars.title);`),
+			],
 		});
 		const result = await project.run({ files });
 		expect(result.exitCode, result.output).toBe(0);
 		expect((await project.run({ files, mode: "no-model" })).exitCode).toBe(0);
+	},
+);
+
+flow(
+	"a judge timeout fails once without involving diagnosis",
+	async ({ project }) => {
+		await setup(project);
+		await project.scriptModel({
+			turns: [finish('return "Shop";'), pass, { hangs: true }],
+			limits: { timeoutMs: 2_000 },
+		});
+		expect((await project.run({ files })).exitCode).toBe(0);
+		const replay = await project.run({ files, timeout: 1_500 });
+		expect(replay.test(name).errors[0]).toContain("Could not judge");
+		expect(await project.modelCalls()).toHaveLength(3);
+	},
+);
+
+flow(
+	"model-free runs reject missing steps and never call a configured model",
+	async ({ project }) => {
+		await setup(project);
+		await project.scriptModel({ turns: [] });
+		const result = await project.run({ files, mode: "no-model" });
+		expect(result.test(name).errors[0]).toContain(
+			"PLAYWRIGHT_INTENT_MODE=no-model",
+		);
+		expect(await project.modelCalls()).toHaveLength(0);
+		expect(await project.stepFiles()).toEqual([]);
+	},
+);
+
+flow(
+	"cached evidence requires a model even when updates are refused",
+	async ({ project }) => {
+		await setup(project);
+		await project.scriptAgent({
+			generate: {
+				[criterion]: [
+					{
+						outcome: {
+							status: "solved",
+							code: 'return "Shop";',
+							page: "ready",
+						},
+					},
+				],
+			},
+		});
+		const generated = await project.run({ files });
+		expect(generated.test(name).errors[0]).toContain(
+			"requires use.intentConfig.model",
+		);
+		const cached = await project.run({ files, updates: "refuse" });
+		expect(cached.test(name).errors[0]).toContain(
+			"requires use.intentConfig.model",
+		);
+		expect(await project.agentCalls()).toHaveLength(1);
+	},
+);
+
+flow(
+	"invalid evidence is repairable, and a repaired assertion still has to pass",
+	async ({ project }) => {
+		await setup(project);
+		await project.scriptModel({
+			turns: [
+				finish('return new Map([["heading", "Shop"]]);'),
+				{
+					tool: "repair",
+					input: {
+						code: `await expect(${heading}).toHaveText("Welcome");`,
+						reason: "Use a deterministic assertion",
+						page: "ready",
+					},
+				},
+			],
+		});
+		const first = await project.run({ files });
+		expect(first.test(name).errors[0]).toContain("Return JSON data");
+		const second = await project.run({ files });
+		expect(second.test(name).errors[0]).toContain(
+			"toHaveText(expected) failed",
+		);
+		expect(await project.modelCalls()).toHaveLength(2);
+	},
+);
+
+flow(
+	"exploration previews evidence without decoding screenshot bytes",
+	async ({ project }) => {
+		await setup(project);
+		await project.scriptModel({
+			turns: [
+				{
+					tool: "run",
+					input: { code: `return await ${heading}.screenshot();` },
+				},
+				{ tool: "run", input: { code: `return {title:await page.title()} ;` } },
+				finish(`await expect(${heading}).toHaveText("Shop");`),
+			],
+		});
+		const first = await project.run({ files });
+		expect(first.exitCode, first.output).toBe(0);
+		const calls = await project.modelCalls();
+		expect(calls[1]).toMatch(/Returned: \[Buffer, \d+ bytes\]/);
+		expect(calls[2]).toContain("title: 'Shop'");
+	},
+);
+
+flow(
+	"regenerate targets only the named method when text is shared",
+	async ({ project }) => {
+		await setup(
+			project,
+			'await intent.do("shop"); await intent.verify("shop");',
+		);
+		await project.scriptModel({
+			turns: [
+				finish("await expect(page).toHaveTitle('Shop');"),
+				finish(
+					'await expect(page.getByRole("link")).toHaveText("Add blue shirt");',
+				),
+				{
+					tool: "regenerate",
+					input: { steps: ["verify: shop"], reason: "Stale verification" },
+				},
+			],
+		});
+		expect((await project.run({ files })).exitCode).toBe(0);
+		const result = await project.run({ files, shop: "renamed-add-link" });
+		expect(result.exitCode).toBe(1);
+		expect(await project.stepFiles()).toEqual([
+			"tests/verify.spec.ts/shop/do-shop.ts",
+		]);
+	},
+);
+
+flow(
+	"read-only access survives locator composition and frame or page traversal",
+	async ({ project }) => {
+		await setup(project);
+		const code = `const heading = page.getByRole("heading");
+ await expect(page.getByRole("main").filter({has:heading})).toBeVisible();
+ await expect(heading.and(page.getByText("Shop"))).toHaveCount(1);
+ await expect(page).toHaveTitle("Shop");
+ expect(page.frame("absent")).toBeNull();
+ const normalized = await heading.normalize();
+ expect(String(normalized)).toBeTruthy();
+ const attempts = [
+  () => normalized.click(),
+  () => page.context().pages()[0].reload(),
+  () => page.frames()[0].goto("/cart"),
+  () => page.frameLocator("iframe").getByRole("button").click(),
+  () => page.keyboard.press("Enter"),
+  () => page.request.post("/cart"),
+ ];
+ for (const attempt of attempts) {
+  await expect(Promise.resolve().then(attempt)).rejects.toThrow("intent.verify is read-only");
+ }`;
+		await project.scriptModel({ turns: [finish(code)] });
+		const result = await project.run({ files });
+		expect(result.exitCode, result.output).toBe(0);
+	},
+);
+
+flow(
+	"the judge receives the template and selected evidence without implicit variables",
+	async ({ project }) => {
+		await setup(
+			project,
+			'await intent.verify("the {section} heading is welcoming", {section:"internal"});',
+		);
+		await project.scriptModel({
+			turns: [finish(`return await ${heading}.innerText();`), pass],
+		});
+		const result = await project.run({ files });
+		expect(result.exitCode, result.output).toBe(0);
+		const [, judgment] = await project.modelCalls();
+		expect(judgment).toContain("{section}");
+		expect(judgment).not.toContain("internal");
 	},
 );

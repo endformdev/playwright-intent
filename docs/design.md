@@ -49,7 +49,7 @@ return await page.getByTestId("confirmation").innerText();
 
 The runner executes the final verification function on generation, after a repair that can continue, and on replay. A thrown error fails the check. A successful return of `undefined` completes it. Every other return value, including `false` and `null`, is evidence. Use JSON data or screenshot buffers. Setting `screenshots: false` rejects image evidence.
 
-The judge receives the criterion and evidence in a single request to the configured model without browser tools. The criterion keeps placeholder names. Values can reach the model in evidence, so keep it narrow. The judge returns a boolean verdict and a reason, attached to the Playwright result. A negative judgment or provider error fails the test without repair. The cache stores code only. Each retry collects and judges fresh evidence.
+The judge receives the criterion and evidence in a single request to the configured model without browser tools. The criterion keeps placeholder names. Values can reach the model in evidence, so keep it narrow. The judge returns a boolean verdict and a reason, attached to the Playwright result. Each call extends the test timeout by the configured model budget. A negative judgment or provider error fails the test without repair. The cache stores code only. Each retry collects and judges fresh evidence.
 
 The judge can run under `refuse()` and `replay`. Only `no-model` disables it. See [Replay mode](stores-and-updates.md#replay-mode).
 
@@ -131,7 +131,7 @@ Each task includes the test file as it is on disk, with the line of the current 
 | `solved`, `dirty` | Yes   | Fails, and a retry replays it |
 | `failed`          | No    | Fails                         |
 
-The first normal replay exercises the complete saved action. Verification code runs immediately.
+The first normal replay exercises the complete saved action. Verification code runs immediately after saving. A failed verification stays on disk for inspection, and a later run can diagnose a broken assertion or invalid evidence.
 
 ## Regenerating steps
 

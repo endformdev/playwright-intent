@@ -3,7 +3,7 @@ import { MockLanguageModelV4 } from "ai/test";
 
 /** One model response: the tool it calls next. */
 export interface ModelTurn {
-	tool: "run" | "look" | "finish" | "fail" | "repair";
+	tool: "run" | "look" | "finish" | "fail" | "repair" | "regenerate";
 	input: Record<string, unknown>;
 }
 

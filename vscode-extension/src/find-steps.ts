@@ -1,9 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import {
-	FIRST_CODE_LINE,
-	parseStepCode,
-} from "../../playwright-intent/src/step/step-file";
+import { parseStepBody } from "../../playwright-intent/src/step/step-file";
 import {
 	INTENT_DIRECTORY,
 	slugify,
@@ -69,12 +66,12 @@ function readStep(root: string, key: string): StepFile | undefined {
 	const stepPath = path.join(root, ...key.split("/"));
 	if (!fs.existsSync(stepPath)) return undefined;
 
-	const source = fs.readFileSync(stepPath, "utf8");
+	const { code, codeLine } = parseStepBody(fs.readFileSync(stepPath, "utf8"));
 
 	return {
 		path: stepPath,
 		key,
-		code: parseStepCode(source).trim(),
-		codeLine: FIRST_CODE_LINE - 1,
+		code: code.trim(),
+		codeLine,
 	};
 }

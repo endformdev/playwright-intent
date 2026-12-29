@@ -21,13 +21,13 @@ export class IntentChangeRejectedError extends IntentError {}
  */
 export class IntentChangeProposedError extends IntentError {}
 
-/** Two `intent.do` calls in one test map to the same step file. */
+/** Two calls in one test map to the same step file. */
 export class IntentDuplicateStepError extends IntentError {}
 
 /** A stored step belongs to a different test, or isn't a step file at all. */
 export class IntentStepConflictError extends IntentError {}
 
-/** Placeholders and variables passed to `intent.do` don't match. */
+/** Placeholders and variables passed to the step don't match. */
 export class IntentVariablesError extends IntentError {}
 
 /** A step needs generating, but `use.intentConfig` has no `model` or `agent`. */

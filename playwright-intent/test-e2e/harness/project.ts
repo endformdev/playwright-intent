@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -480,5 +481,5 @@ function collectSpecs(suite: JsonSuite): JsonSpec[] {
 }
 
 function firstLine(message = ""): string {
-	return message.split("\n")[0] ?? "";
+	return stripVTControlCharacters(message.split("\n")[0] ?? "");
 }

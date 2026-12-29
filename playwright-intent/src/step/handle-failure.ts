@@ -2,19 +2,20 @@ import { stripVTControlCharacters } from "node:util";
 import { expect, type Page, test } from "@playwright/test";
 import type { DiagnoseOutcome, FailureDecision } from "../agent/agent";
 import { createAgentSession } from "../agent/session";
-import { IntentRewindError } from "../errors";
+import { IntentError, IntentRewindError } from "../errors";
 import { lineInStack, readTestFile } from "../fixture/test-file";
-import { stepLabel } from "./step-path";
-import type { TestScope, FinishedStep } from "../fixture/test-scope";
+import type { FinishedStep, TestScope } from "../fixture/test-scope";
 import { placeholderNames } from "./intent-text";
 import { recordChange } from "./record-change";
 import type { StepContext } from "./run-step";
 import { saveStep } from "./save-step";
 import { actedBeforeLine } from "./step-file";
+import { stepLabel } from "./step-path";
 
 /** A replayed step, kept on the scope until it finishes. */
 export interface RunningStep extends FinishedStep {
 	line: number | undefined;
+	codeLine: number;
 	/** Set once the step file has loaded and its code has started. */
 	started: boolean;
 	context: StepContext;
@@ -42,8 +43,8 @@ export async function handleStepFailure(
 	step: RunningStep,
 	error: unknown,
 ): Promise<string> {
-	// The test may have timed out, leaving this to the fixture's teardown.
-	if (scope.diagnosed) throw error;
+	// Teardown handles timeouts. Verdicts and provider errors are final.
+	if (scope.diagnosed || error instanceof IntentError) throw error;
 
 	const result = await diagnoseFailure(scope, {
 		step,
@@ -84,7 +85,7 @@ export async function handleTestFailure(
 			vars: {},
 		},
 		error: stripVTControlCharacters(error?.message ?? `The test ${status}.`),
-		pageUnchanged: false,
+		pageUnchanged: step?.kind === "verify",
 	});
 
 	if (result.outcome === "rewind") report(scope, result.message);
@@ -269,7 +270,9 @@ function leftPageUnchanged(
 	if (!step.started) return true;
 	const stack = error instanceof Error ? error.stack : undefined;
 	const line = lineInStack(stack, scope.localPath(step.key));
-	return line !== undefined && !actedBeforeLine(step.code, line);
+	return (
+		line !== undefined && !actedBeforeLine(step.code, line - 1 - step.codeLine)
+	);
 }
 
 function errorMessage(error: unknown): string {

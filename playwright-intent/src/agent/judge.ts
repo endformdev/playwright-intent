@@ -6,8 +6,7 @@ import {
 	IntentVerificationError,
 } from "../errors";
 import type { TestScope } from "../fixture/test-scope";
-import { modelIdFor, providerNameFor } from "./ai-sdk-agent";
-import { withOtelSpan } from "./otel";
+import { withModelSpan } from "./otel";
 
 interface Judgment {
 	passed: boolean;
@@ -32,24 +31,9 @@ export function evidenceContent(
 			images.push({ type: "image", image: original });
 			return `[image ${images.length}]`;
 		}
-		if (
-			original !== null &&
-			typeof original === "object" &&
-			!Array.isArray(original) &&
-			Object.getPrototypeOf(original) !== Object.prototype &&
-			Object.getPrototypeOf(original) !== null
-		) {
-			throw new IntentJudgeError(
-				"Return JSON data or screenshot buffers as evidence.",
-			);
-		}
-		if (
-			["function", "symbol", "undefined", "bigint"].includes(typeof value) ||
-			(typeof value === "number" && !Number.isFinite(value))
-		) {
-			throw new IntentJudgeError(
-				"Return JSON data or screenshot buffers as evidence.",
-			);
+		// Invalid evidence is a bug in the step, eligible for diagnosis on replay.
+		if (!isJsonValue(original)) {
+			throw new Error("Return JSON data or screenshot buffers as evidence.");
 		}
 		return value;
 	});
@@ -59,6 +43,23 @@ export function evidenceContent(
 	];
 }
 
+function isJsonValue(value: unknown): boolean {
+	if (value === null || Array.isArray(value)) return true;
+	switch (typeof value) {
+		case "string":
+		case "boolean":
+			return true;
+		case "number":
+			return Number.isFinite(value);
+		case "object": {
+			const prototype = Object.getPrototypeOf(value);
+			return prototype === Object.prototype || prototype === null;
+		}
+		default:
+			return false;
+	}
+}
+
 /** Judge only the evidence collected this attempt, without tools or retries. */
 export async function judge(
 	scope: TestScope,
@@ -66,21 +67,23 @@ export async function judge(
 	evidence: unknown,
 ): Promise<void> {
 	const { model, mode, limits } = scope;
-	if (!model)
+	if (!model) {
 		throw new IntentConfigError(
 			mode === "no-model"
 				? `"${intent}" returned evidence that needs a judge. Mode "no-model" forbids model calls.`
 				: `Judging "${intent}" requires use.intentConfig.model.`,
 		);
-	await test.step("intent.judge", async () => {
-		let verdict: Judgment;
-		try {
-			const { generateText, jsonSchema, Output } = await import("ai");
-			const content = evidenceContent(intent, evidence, scope.screenshots);
-			const modelId = modelIdFor(model);
-			verdict = await withOtelSpan(
-				`chat ${modelId}`,
-				async (span) => {
+	}
+	const content = evidenceContent(intent, evidence, scope.screenshots);
+	if (scope.testInfo.timeout)
+		scope.testInfo.setTimeout(scope.testInfo.timeout + limits.timeoutMs);
+	await test.step(
+		"intent.judge",
+		async () => {
+			let verdict: Judgment;
+			try {
+				const { generateText, jsonSchema, Output } = await import("ai");
+				verdict = await withModelSpan(model, "intent:judge", async (span) => {
 					const result = await generateText({
 						model,
 						maxRetries: 0,
@@ -105,35 +108,26 @@ export async function judge(
 						"gen_ai.usage.output_tokens": result.usage.outputTokens,
 					});
 					return result.output;
-				},
-				{
-					kind: "client",
-					captureFetch: false,
-					attributes: {
-						"gen_ai.operation.name": "chat",
-						"gen_ai.agent.name": "intent:judge",
-						"gen_ai.provider.name": providerNameFor(model),
-						"gen_ai.request.model": modelId,
-					},
-				},
-			);
-			if (
-				typeof verdict?.passed !== "boolean" ||
-				typeof verdict.reason !== "string"
-			)
-				throw new Error("Invalid judgment.");
-		} catch (error) {
-			throw new IntentJudgeError(
-				`Could not judge "${intent}": ${error instanceof Error ? error.message : String(error)}`,
-			);
-		}
-		await scope.testInfo.attach(`judge: ${intent}`, {
-			contentType: "application/json",
-			body: JSON.stringify(verdict),
-		});
-		if (!verdict.passed)
-			throw new IntentVerificationError(
-				`Verification failed for "${intent}": ${verdict.reason}`,
-			);
-	});
+				});
+				if (
+					typeof verdict?.passed !== "boolean" ||
+					typeof verdict.reason !== "string"
+				)
+					throw new Error("Invalid judgment.");
+			} catch (error) {
+				throw new IntentJudgeError(
+					`Could not judge "${intent}": ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+			await scope.testInfo.attach(`judge: ${intent}`, {
+				contentType: "application/json",
+				body: JSON.stringify(verdict),
+			});
+			if (!verdict.passed)
+				throw new IntentVerificationError(
+					`Verification failed for "${intent}": ${verdict.reason}`,
+				);
+		},
+		{ box: true },
+	);
 }

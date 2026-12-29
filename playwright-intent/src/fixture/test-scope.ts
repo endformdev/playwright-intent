@@ -6,10 +6,10 @@ import type { SessionOptions } from "../agent/session";
 import {
 	assertIntentConfig,
 	DEFAULT_LIMITS,
+	type IntentConfig,
 	type IntentLimits,
 	type IntentMode,
 	type IntentModeSource,
-	type IntentConfig,
 	resolveIntentModeWithSource,
 } from "../options";
 import type { RunningStep } from "../step/handle-failure";

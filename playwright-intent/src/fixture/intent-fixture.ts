@@ -7,8 +7,8 @@ import {
 	failPassedProposal,
 	startProposalTracking,
 } from "../step/record-change";
-import type { StepKind } from "../step/step-path";
 import { runStep } from "../step/run-step";
+import type { StepKind } from "../step/step-path";
 import { REPLAY_ATTACHMENT } from "../store/change-record";
 import { callLineIn } from "./test-file";
 import { createTestScope } from "./test-scope";

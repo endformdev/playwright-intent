@@ -30,6 +30,8 @@ Every case is forced with one of six levers, so no flow depends on timing or luc
 
 The usual pattern mirrors real life: generate against the `baseline` shop, change the shop, then run again.
 
+Verification flows also use `project.scriptModel()` to exercise the built-in agent and judge through a scripted AI SDK provider. The recorded model calls show what evidence was sent and how often the judge ran.
+
 The scripted agent replaces the model at the `IntentAgent` boundary, so the real browser, cache, loader and retries all run. An agent call with no script fails loudly, which is how flows prove the model wasn't called.
 
 ## What flows check

@@ -63,7 +63,9 @@ export function stepKey({
 }
 
 export function stepFileName({ kind, intent }: Step): string {
-	return `${kind}-${slugify(intent)}${STEP_EXTENSION}`;
+	const prefix = `${kind}-`;
+	const name = slug(intent, prefix.length);
+	return `${prefix}${name}${STEP_EXTENSION}`;
 }
 
 /**
@@ -71,23 +73,28 @@ export function stepFileName({ kind, intent }: Step): string {
  * needs no quoting in shells, globs, `.gitignore` or URLs.
  */
 export function slugify(text: string): string {
-	const slug = cut(
-		text
-			.normalize("NFC")
-			.toLowerCase()
-			.replace(APOSTROPHES, "")
-			.replace(UNSAFE_CHARACTERS, "-")
-			.replace(EDGE_PUNCTUATION, ""),
-	).replace(EDGE_PUNCTUATION, "");
+	const name = slug(text, 0);
+	return WINDOWS_RESERVED_NAME.test(name) ? `_${name}` : name;
+}
 
-	if (!slug) return "_";
-	return WINDOWS_RESERVED_NAME.test(slug) ? `_${slug}` : slug;
+function slug(text: string, prefixLength: number): string {
+	return (
+		cut(
+			text
+				.normalize("NFC")
+				.toLowerCase()
+				.replace(APOSTROPHES, "")
+				.replace(UNSAFE_CHARACTERS, "-")
+				.replace(EDGE_PUNCTUATION, ""),
+			prefixLength,
+		).replace(EDGE_PUNCTUATION, "") || "_"
+	);
 }
 
 /** Cuts to the name limits without splitting a character. */
-function cut(text: string): string {
-	let characters = 0;
-	let bytes = 0;
+function cut(text: string, prefixLength: number): string {
+	let characters = prefixLength;
+	let bytes = prefixLength;
 	let result = "";
 	for (const character of text) {
 		characters += 1;

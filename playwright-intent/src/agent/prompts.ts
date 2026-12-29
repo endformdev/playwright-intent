@@ -212,14 +212,16 @@ export const LOOP_TEXT = {
 /** Only the latest output matters, and pages can log a lot. */
 const MAX_CONSOLE_LINES = 20;
 
-const VERIFY_RULES = `This is a read-only verification. Use only page, expect and vars. Never interact, navigate, use evaluate or make requests.
+function verifyRules(screenshots: boolean): string {
+	return `This is a read-only verification. Use only page, expect and vars. Never interact, navigate, use evaluate or make requests.
 Prefer deterministic Playwright assertions, including calculations over page data. Use a hard expect and return nothing.
-Only when the criterion requires judgment, return the smallest relevant evidence (text, JSON data or screenshot buffers). Every returned value, even false, goes to a separate judge on every run. Never return your own verdict. Wait for the evidence to be ready and omit unrelated or sensitive content. The final code runs on this page too.`;
+Only when the criterion requires judgment, return the smallest relevant evidence (${screenshots ? "text, JSON data or screenshot buffers" : "text or JSON data only. Screenshots are disabled"}). Every returned value, even false, goes to a separate judge on every run. Never return your own verdict. Wait for the evidence to be ready and omit unrelated or sensitive content. The judge receives the criterion with placeholders intact. Check variable values locally whenever possible. The final code runs on this page too.`;
+}
 
-export function describeTask(task: GenerateTask): string {
+export function describeTask(task: GenerateTask, screenshots: boolean): string {
 	return [
 		`Step: ${stepLabel(task)}`,
-		task.kind === "verify" ? VERIFY_RULES : "",
+		task.kind === "verify" ? verifyRules(screenshots) : "",
 		`Test: ${task.testTitle}`,
 		task.variableNames.length > 0
 			? `Variables: ${task.variableNames.map((name) => `vars.${name}`).join(", ")}`
@@ -228,10 +230,15 @@ export function describeTask(task: GenerateTask): string {
 			? `Steps already done in this test:\n${task.previousSteps.map((step) => `- ${step}`).join("\n")}`
 			: "Steps already done in this test: none",
 		`Test file ${task.testFile.path}, with this step marked ">>":\n${markLine(task.testFile.source, task.testFile.line)}`,
-	].join("\n\n");
+	]
+		.filter(Boolean)
+		.join("\n\n");
 }
 
-export function describeFailure(task: DiagnoseTask): string {
+export function describeFailure(
+	task: DiagnoseTask,
+	screenshots: boolean,
+): string {
 	const steps = task.steps.map(
 		(step) => `Step: ${stepLabel(step)}\n${step.code}`,
 	);
@@ -239,7 +246,7 @@ export function describeFailure(task: DiagnoseTask): string {
 		task.location === "step"
 			? `A saved step failed: ${task.kind}: ${task.intent}\n\nIts code:\n${task.code}\n\nThis step ${task.pageUnchanged ? "failed before it did anything to the page" : "may have changed the page before it failed"}.`
 			: "A line of the hand-written test failed, after its steps ran.",
-		task.kind === "verify" ? VERIFY_RULES : "",
+		task.kind === "verify" ? verifyRules(screenshots) : "",
 		`Error:\n${task.error}`,
 		`Test: ${task.testTitle}`,
 		steps.length > 0

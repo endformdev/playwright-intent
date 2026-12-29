@@ -19,7 +19,7 @@ export const INTENT_MODE_ENV = "PLAYWRIGHT_INTENT_MODE";
 export interface IntentLimits {
 	/** Maximum agent turns for one generation or diagnosis. */
 	maxTurns: number;
-	/** Maximum time for one generation or diagnosis. */
+	/** Maximum time for one generation, diagnosis or judgment. */
 	timeoutMs: number;
 }
 
@@ -29,14 +29,14 @@ export interface IntentLimits {
  */
 export interface IntentConfig {
 	/**
-	 * The model the built-in agent writes steps with: a Vercel AI Gateway id
+	 * The model used to write steps and judge evidence: a Vercel AI Gateway id
 	 * like `"openai/gpt-6-luna"`, or an AI SDK model from a provider package.
 	 *
 	 * @see https://endform.dev/docs/intent/models
 	 */
 	model?: LanguageModel;
 	/**
-	 * Whether the agent can take screenshots of the page. Turn it off for models
+	 * Whether the agent and judge accept screenshots. Turn it off for models
 	 * that can't read images, and for OpenAI-compatible providers that can't
 	 * take images in tool results. The agent still reads the page's ARIA
 	 * snapshot. On by default.
@@ -129,7 +129,7 @@ export function resolveIntentMode(
 	return resolveIntentModeWithSource(optionMode, env).mode;
 }
 
-/** `use` is partial in Playwright's types, so `intent` can be left out. */
+/** `use` is partial in Playwright's types, so `intentConfig` can be left out. */
 export function assertIntentConfig(
 	options: Partial<IntentConfig> | undefined,
 ): asserts options is IntentConfig {

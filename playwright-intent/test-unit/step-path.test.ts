@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { slugify, stepKey } from "../src/step/step-path";
+import { slugify, stepFileName, stepKey } from "../src/step/step-path";
 
 test("maps a test to a literal path", () => {
 	expect(
@@ -106,4 +106,13 @@ test("can't escape the .intent folder", () => {
 			intent: "go",
 		}),
 	).toBe("_/tests/a.spec.ts/t/do-go.ts");
+});
+
+test("the method prefix fits inside the filename budget", () => {
+	expect(stepFileName({ kind: "verify", intent: "a".repeat(90) })).toBe(
+		`verify-${"a".repeat(57)}.ts`,
+	);
+	expect(
+		Buffer.byteLength(stepFileName({ kind: "do", intent: "猫".repeat(90) })),
+	).toBeLessThanOrEqual(153);
 });

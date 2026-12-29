@@ -1,16 +1,14 @@
 import ts from "typescript";
+import type { Step } from "../../playwright-intent/src/step/step-path";
 
-/** An `intent.do` call found in the source, with what its step key needs. */
-export interface IntentCall {
-	kind: "do" | "verify";
-	/** The intent template, with placeholders left in. */
-	intent: string;
+/** A step call and the information needed to resolve its cache key. */
+export interface IntentCall extends Step {
 	/** Describe titles then the test title, or null when only a run knows them. */
 	titles: string[] | null;
 	/** Where the intent argument is, quotes included. */
 	start: number;
 	end: number;
-	/** Whether the position is on the intent rather than on `do`. */
+	/** Whether the position is on the intent or on the method. */
 	onIntent: boolean;
 }
 
@@ -18,8 +16,8 @@ const HOOKS = new Set(["beforeEach", "afterEach", "beforeAll", "afterAll"]);
 const TEST_MODIFIERS = new Set(["only", "skip", "fixme", "fail"]);
 
 /**
- * The `intent.do` call at `offset`, when it's on the `do` or on the intent. This
- * only reads syntax, so a `.do("...")` on anything else matches too. That's
+ * The step call at `offset`, on the method or on the intent. This
+ * only reads syntax, so other `.do()` and `.verify()` calls match too. That's
  * harmless, because it only leads somewhere when a step has that intent.
  */
 export function findIntentCall(

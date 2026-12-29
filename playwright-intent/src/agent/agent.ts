@@ -38,7 +38,7 @@ export interface Observation {
 
 export interface RunResult {
 	ok: boolean;
-	/** The value of a `return` in the code, as a string. */
+	/** A preview of a value returned during exploration. */
 	value?: string;
 	error?: string;
 	/** `console` output from the code, not from the page. */
@@ -54,7 +54,7 @@ export interface TestFile {
 	/** Relative to the Playwright config. */
 	path: string;
 	source: string;
-	/** The line of this `intent.do` call, when it can be found. */
+	/** The line of this step call, when it can be found. */
 	line?: number;
 }
 
@@ -62,9 +62,9 @@ export interface StepTask {
 	intent: string;
 	testTitle: string;
 	testFile: TestFile;
-	/** Variable names only. Values passed to `intent.do` aren't sent to the agent. */
+	/** Variable names only. The runner does not interpolate values into the prompt. */
 	variableNames: string[];
-	/** Intents that already ran in this attempt, in order. */
+	/** Step labels (method and intent) that already ran in this attempt, in order. */
 	previousSteps: string[];
 	limits: { maxTurns: number; timeoutMs: number };
 }

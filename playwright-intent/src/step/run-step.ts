@@ -1,4 +1,3 @@
-import { pathToFileURL } from "node:url";
 import {
 	type APIRequestContext,
 	type BrowserContext,
@@ -7,7 +6,6 @@ import {
 	test,
 } from "@playwright/test";
 import { judge } from "../agent/judge";
-import { verifyContext } from "./read-only";
 import { createAgentSession } from "../agent/session";
 import {
 	IntentAgentFailedError,
@@ -20,6 +18,7 @@ import {
 } from "../errors";
 import { readTestFile } from "../fixture/test-file";
 import type { TestScope } from "../fixture/test-scope";
+import { stepModuleUrl } from "../loader/step-loader";
 import { INTENT_MODE_ENV } from "../options";
 import { materializeStep } from "../store/local-files";
 import { handleStepFailure } from "./handle-failure";
@@ -28,9 +27,10 @@ import {
 	placeholderNames,
 	type StepVariables,
 } from "./intent-text";
+import { verifyContext } from "./read-only";
 import { recordChange } from "./record-change";
 import { saveStep } from "./save-step";
-import { parseStepCode, parseStepHeader } from "./step-file";
+import { parseStepBody, parseStepHeader } from "./step-file";
 import { type Step, stepKey, stepLabel } from "./step-path";
 
 /** What a step file receives. Steps can't import anything else at runtime. */
@@ -122,9 +122,6 @@ async function readStep(
 	return header.kind === kind && header.intent === intent ? source : null;
 }
 
-// A repair replaces a module the worker has already imported.
-const revisions = new Map<string, number>();
-
 async function executeStep(
 	scope: TestScope,
 	context: StepContext,
@@ -132,10 +129,7 @@ async function executeStep(
 	running?: { started: boolean },
 ) {
 	const file = scope.localPath(call.key);
-	const url = pathToFileURL(file);
-	const revision = revisions.get(file);
-	if (revision) url.searchParams.set("revision", String(revision));
-	const execute = (await import(url.href)).default as StepFunction;
+	const execute = (await import(stepModuleUrl(file))).default as StepFunction;
 	if (running) running.started = true;
 	if (call.kind === "do") {
 		await execute(context);
@@ -143,11 +137,7 @@ async function executeStep(
 	}
 	const evidence = await execute(verifyContext(context));
 	if (evidence !== undefined) {
-		// A verdict or a provider failure is final. Never repair around the judge.
-		const diagnosed = scope.diagnosed;
-		scope.diagnosed = true;
 		await judge(scope, call.intent, evidence);
-		scope.diagnosed = diagnosed;
 	}
 }
 
@@ -158,7 +148,7 @@ async function replayStep(
 	call: StepCall,
 	source: string,
 ): Promise<string> {
-	const code = parseStepCode(source);
+	const { code, codeLine } = parseStepBody(source);
 	const file = scope.localPath(call.key);
 	await materializeStep(file, source);
 
@@ -168,7 +158,7 @@ async function replayStep(
 	}
 
 	const { actionTimeout } = scope.session;
-	const running = { ...call, code, started: false, context };
+	const running = { ...call, code, codeLine, started: false, context };
 	scope.currentStep = running;
 	context.context.setDefaultTimeout(
 		actionTimeout || DIAGNOSED_ACTION_TIMEOUT_MS,
@@ -179,7 +169,6 @@ async function replayStep(
 	} catch (error) {
 		context.context.setDefaultTimeout(actionTimeout || 0);
 		const repaired = await handleStepFailure(scope, running, error);
-		revisions.set(file, (revisions.get(file) ?? 0) + 1);
 		if (call.kind === "verify") await executeStep(scope, context, call);
 		return repaired;
 	} finally {
@@ -201,7 +190,7 @@ async function generateStep(
 				? `${INTENT_MODE_ENV}=${scope.mode}`
 				: `use.intentConfig.mode="${scope.mode}"`;
 		throw new IntentChangeRejectedError(
-			`Replay mode (${origin}) refused to generate missing step "${intent}" at .intent/${key}. ` +
+			`${scope.mode === "no-model" ? "No-model" : "Replay"} mode (${origin}) refused to generate missing step "${intent}" at .intent/${key}. ` +
 				"Run in auto mode to generate and save it first.",
 		);
 	}

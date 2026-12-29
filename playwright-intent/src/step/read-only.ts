@@ -31,6 +31,7 @@ const CHAIN = new Set([
 const READ = new Set([
 	"url",
 	"title",
+	"viewportSize",
 	"name",
 	"content",
 	"ariaSnapshot",
@@ -58,6 +59,7 @@ const READ = new Set([
 	"waitForURL",
 	"waitForLoadState",
 	"_expect",
+	"_expectScreenshot",
 ]);
 
 /**
@@ -66,7 +68,8 @@ const READ = new Set([
  */
 function readOnly<T extends object>(target: T): T {
 	return new Proxy(target, {
-		get(object, key) {
+		get(object, key, receiver) {
+			if (key === "valueOf") return () => receiver;
 			const value = Reflect.get(object, key);
 			if (
 				typeof key !== "string" ||
@@ -75,13 +78,10 @@ function readOnly<T extends object>(target: T): T {
 			)
 				return value;
 			// Playwright's expect uses these to recognise locators and resolve URLs.
-			if (
-				key === "_apiName" ||
-				key === "_options" ||
-				key === "_selector" ||
-				key === "_frame"
-			)
+			if (key === "_apiName" || key === "_selector" || key === "_frame")
 				return value;
+			if (key === "_options")
+				return { baseURL: (value as { baseURL?: string }).baseURL };
 			if (typeof value !== "function")
 				throw new Error(
 					`intent.verify is read-only. Move ${key} to intent.do.`,
@@ -89,7 +89,8 @@ function readOnly<T extends object>(target: T): T {
 			if (CHAIN.has(key))
 				return (...args: unknown[]) => {
 					const next = value.apply(object, args);
-					if (next instanceof Promise) return next.then(readOnly);
+					if (next instanceof Promise)
+						return next.then((value) => value && readOnly(value));
 					return next && readOnly(next);
 				};
 			if (key === "all")

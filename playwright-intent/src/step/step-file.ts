@@ -10,10 +10,7 @@ export interface StepSource extends StepHeader {
 	code: string;
 }
 
-/** Line numbers in this file match what `renderStepFile` writes. */
-export const FIRST_CODE_LINE = 6;
-
-const HEADER = /^\/\/ (do|verify): (.+)\n\/\/ test: (.+)\n/;
+const HEADER = /^\/\/ (do|verify): (.+)\r?\n\/\/ test: (.+)\r?\n/;
 
 /** Blank lines, comments, assertions, and locators kept for later. */
 const READ_ONLY_LINE = /^($|\/\/|(await )?expect[.(]|const \w+ = page\.)/;
@@ -47,22 +44,28 @@ ${body}
 }
 
 /** The statements in a step file, undoing what `renderStepFile` added. */
-export function parseStepCode(source: string): string {
-	return source
-		.slice(0, source.lastIndexOf("\n}"))
-		.split("\n")
-		.slice(FIRST_CODE_LINE - 1)
-		.map((line) => line.replace(/^\t/, ""))
-		.join("\n");
+export function parseStepBody(source: string) {
+	// Formatters can wrap the destructured parameters onto multiple lines.
+	const signature =
+		/^export default async function\s*\([^)]*\)\s*\{\r?\n/m.exec(source);
+	const end = source.lastIndexOf("\n}");
+	if (!signature || end < signature.index + signature[0].length)
+		return { code: "", codeLine: 0 };
+	const start = signature.index + signature[0].length;
+	return {
+		code: source.slice(start, end).replace(/^\t/gm, ""),
+		// Zero-based, as used by the editor.
+		codeLine: source.slice(0, start).split("\n").length - 1,
+	};
 }
 
 /**
  * Whether anything before a failure could have changed the page. It errs
  * towards yes, because a wrong yes only costs a retry.
  */
-export function actedBeforeLine(code: string, fileLine: number): boolean {
+export function actedBeforeLine(code: string, failing: number): boolean {
 	const lines = code.split("\n");
-	const failing = fileLine - FIRST_CODE_LINE;
+	if (failing < 0 || failing >= lines.length) return true;
 	const statements = (lines[failing] ?? "").split(";").filter((s) => s.trim());
 
 	return (

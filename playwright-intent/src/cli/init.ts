@@ -252,7 +252,7 @@ async function editProject(
 	}
 	if (rewrites.length < imports.rewrites.length) {
 		left.push(
-			`Import test from "playwright-intent" instead of "@playwright/test" in the tests that call intent.do.`,
+			`Import test from "playwright-intent" instead of "@playwright/test" in the tests that call intent.do or intent.verify.`,
 		);
 	} else if (
 		imports.rewrites.length === 0 &&
@@ -260,7 +260,7 @@ async function editProject(
 		imports.packages.length === 0
 	) {
 		left.push(
-			`Import test from "playwright-intent" in the tests that call intent.do.`,
+			`Import test from "playwright-intent" in the tests that call intent.do or intent.verify.`,
 		);
 	}
 	for (const found of imports.packages) {
@@ -279,7 +279,7 @@ async function editProject(
 	}
 	if (imports.componentTests.length > 0) {
 		notes.push(
-			"Component tests aren't set up, because intent.do only works in end-to-end tests.",
+			"Component tests aren't set up, because Playwright Intent only works in end-to-end tests.",
 		);
 	}
 
@@ -471,7 +471,7 @@ function printSummary(summary: Summary): void {
 			? playwrightCommand(project)
 			: `${playwrightCommand(project)} --config ${config}`;
 		print(
-			`\nNext, write \`await intent.do("…")\` in a test, run \`${runTests}\`, and commit the .intent folder with your tests.`,
+			`\nNext, use the intent fixture and write \`await intent.do("…")\` or \`await intent.verify("…")\` in a test, run \`${runTests}\`, and commit the .intent folder with your tests.`,
 		);
 	}
 }

@@ -5,7 +5,7 @@ import type { TestScope } from "./test-scope";
 
 /**
  * Finds the line in `file` that led to this call. Call it synchronously from
- * `intent.do`, because the stack no longer reaches the test after a step starts.
+ * the fixture, because the stack no longer reaches the test after a step starts.
  * A call from a helper in another file resolves to the helper's call site.
  */
 export function callLineIn(file: string): number | undefined {
@@ -21,8 +21,8 @@ export function lineInStack(
 
 	for (const frame of stack?.split("\n") ?? []) {
 		for (const location of locations) {
-			const [, afterFile] = frame.split(`${location}:`);
-			const line = afterFile?.match(/^(\d+):\d+/)?.[1];
+			const [, afterFile] = frame.split(location);
+			const line = afterFile?.match(/^(?:\?revision=\d+)?:(\d+):\d+/)?.[1];
 			if (line) return Number(line);
 		}
 	}

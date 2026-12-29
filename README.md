@@ -38,10 +38,6 @@ The agent prefers a Playwright assertion that runs locally, such as a cart count
 - **Agent:** explores the live page and writes the step. It sees your test file and the page it's working on. Runtime placeholder values aren't included in its instructions, but they can reach it through page content once they've been typed or displayed.
 - **Store:** where steps live, and whether the agent may change them.
 
-## Upgrading from 0.x
-
-Replace the `ai` fixture with `intent`, change `ai(page)` to `intent.on(page)` and rename `use.intent` to `use.intentConfig`. Use the config types below. Regenerate your steps from scratch in a run that allows updates. The new cache uses `do-` and `verify-` filenames. Old steps are not migrated.
-
 ## Quick start
 
 Requires Node 24 and Playwright 1.60 or later. In a Playwright project, run:
