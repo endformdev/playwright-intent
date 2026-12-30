@@ -58,9 +58,13 @@ const READ = new Set([
 	"waitFor",
 	"waitForURL",
 	"waitForLoadState",
+	"consoleMessages",
+	"pageErrors",
 	"_expect",
 	"_expectScreenshot",
 ]);
+
+const EVALUATE = new Set(["evaluate", "evaluateAll", "evaluateHandle"]);
 
 /**
  * Guard against accidental interactions in generated Playwright code.
@@ -98,6 +102,11 @@ function readOnly<T extends object>(target: T): T {
 			if (key === "frames" || key === "childFrames" || key === "pages")
 				return () => value.call(object).map(readOnly);
 			if (READ.has(key)) return value.bind(object);
+			if (EVALUATE.has(key)) {
+				throw new Error(
+					`intent.verify is read-only and blocks ${key}. Use Playwright read or assertion APIs (like toHaveJSProperty, toHaveCSS, getAttribute, innerText or boundingBox), or return a screenshot for the judge.`,
+				);
+			}
 			throw new Error(`intent.verify is read-only. Move ${key} to intent.do.`);
 		},
 	});

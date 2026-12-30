@@ -58,25 +58,26 @@ export async function runStep(
 	line: number | undefined,
 ): Promise<void> {
 	const { intent } = step;
-	assertVariablesMatch(intent, vars);
 
-	const key = stepKey({
-		testFile: scope.testFile,
-		titles: scope.titles,
-		...step,
-	});
-	claimStep(scope, key, intent);
-
-	const context: StepContext = {
-		page,
-		context: page.context(),
-		request: scope.request,
-		expect,
-		vars,
-	};
-
-	const call = { ...step, key, line };
 	try {
+		assertVariablesMatch(intent, vars);
+
+		const key = stepKey({
+			testFile: scope.testFile,
+			titles: scope.titles,
+			...step,
+		});
+		claimStep(scope, key, intent);
+
+		const context: StepContext = {
+			page,
+			context: page.context(),
+			request: scope.request,
+			expect,
+			vars,
+		};
+
+		const call = { ...step, key, line };
 		const source = await readStep(scope, call);
 		const code =
 			source === null

@@ -20,8 +20,9 @@ export async function executeStep(
 		await execute(context);
 		return;
 	}
-	const evidence = await execute(verifyContext(context));
+	const readOnly = verifyContext(context);
+	const evidence = await execute(readOnly);
 	if (evidence !== undefined) {
-		await judge(scope, step.intent, evidence);
+		await judge(scope, step.intent, evidence, () => execute(readOnly));
 	}
 }

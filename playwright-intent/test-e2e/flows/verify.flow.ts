@@ -10,8 +10,9 @@ const criterion = "the shop has a welcoming heading";
 const key =
 	"tests/verify.spec.ts/shop/verify-the-shop-has-a-welcoming-heading.ts";
 const heading = 'page.getByRole("heading")';
-const pass = { verdict: { passed: true, reason: "A welcoming greeting." } };
-const fail = { verdict: { passed: false, reason: "Only a title." } };
+const pass = { verdict: { verdict: "pass", reason: "A welcoming greeting." } };
+const fail = { verdict: { verdict: "fail", reason: "Only a title." } };
+const wait = { verdict: { verdict: "wait", reason: "Still loading." } };
 
 async function setup(
 	project: Project,
@@ -184,13 +185,13 @@ flow(
 );
 
 flow(
-	"a malformed verdict is an error, even with a truthy passed field",
+	"a malformed verdict is an error",
 	async ({ project }) => {
 		await setup(project);
 		await project.scriptModel({
 			turns: [
 				finish('return "Shop";'),
-				{ verdict: { passed: "false", reason: "invalid" } },
+				{ verdict: { verdict: "maybe", reason: "invalid" } },
 			],
 		});
 		const run = await project.run({ files });
@@ -260,7 +261,7 @@ flow(
 		expect(replay.test(name).errors[0]).toContain("intent.verify is read-only");
 		const calls = await project.modelCalls();
 		expect(calls[1]).toContain("Move click to intent.do");
-		expect(calls[2]).toContain("Move evaluate to intent.do");
+		expect(calls[2]).toContain("blocks evaluate");
 		expect(calls).toHaveLength(3);
 	},
 );
@@ -474,5 +475,91 @@ flow(
 		const [, judgment] = await project.modelCalls();
 		expect(judgment).toContain("{section}");
 		expect(judgment).not.toContain("internal");
+	},
+);
+
+flow(
+	"duplicate step text does not trigger diagnosis or delete the earlier step",
+	async ({ project }) => {
+		await setup(
+			project,
+			`await intent.verify("shop heading is visible");
+ await intent.verify("shop heading is visible");`,
+		);
+		await project.scriptModel({
+			turns: [finish(`await expect(${heading}).toHaveText("Shop");`)],
+		});
+		const result = await project.run({ files });
+		expect(result.exitCode).toBe(1);
+		expect(result.test(name).errors[0]).toContain("matches another step");
+		expect(await project.modelCalls()).toHaveLength(1);
+		expect(await project.stepFiles()).toEqual([
+			"tests/verify.spec.ts/shop/verify-shop-heading-is-visible.ts",
+		]);
+	},
+);
+
+flow(
+	"read-only verify allows consoleMessages and pageErrors inspection",
+	async ({ project }) => {
+		await setup(project);
+		await project.scriptModel({
+			turns: [
+				finish(
+					`expect(await page.consoleMessages()).toBeDefined();
+ expect(await page.pageErrors()).toEqual([]);`,
+				),
+			],
+		});
+		const result = await project.run({ files });
+		expect(result.exitCode, result.output).toBe(0);
+	},
+);
+
+flow(
+	"a wait verdict re-collects evidence and passes once content finishes loading",
+	async ({ project }) => {
+		await setup(
+			project,
+			`await page.setContent('<h1 id="status">Loading...</h1><script>setTimeout(() => { document.getElementById("status").textContent = "Welcome, friend!"; }, 600);</script>');
+ await intent.verify("${criterion}");`,
+		);
+		await project.scriptModel({
+			turns: [
+				finish('return await page.locator("#status").innerText();'),
+				wait,
+				pass,
+			],
+		});
+		const result = await project.run({ files });
+		expect(result.exitCode, result.output).toBe(0);
+		const calls = await project.modelCalls();
+		expect(calls).toHaveLength(3);
+		expect(calls[1]).toContain("Loading...");
+		expect(calls[2]).toContain("Welcome, friend!");
+	},
+);
+
+flow(
+	"a wait verdict whose evidence never changes makes only one judge call before failing",
+	async ({ project }) => {
+		await setup(
+			project,
+			`await page.setContent('<h1 id="status">Loading forever...</h1>');
+ await intent.verify("${criterion}");`,
+		);
+		await project.scriptModel({
+			turns: [
+				finish('return await page.locator("#status").innerText();'),
+				wait,
+			],
+		});
+		const result = await project.run({ files });
+		expect(result.exitCode).toBe(1);
+		expect(result.test(name).errors[0]).toContain(
+			"still not ready after waiting",
+		);
+		expect(await project.modelCalls()).toHaveLength(2);
+		expect(await project.stepFiles()).toEqual([]);
 	},
 );
