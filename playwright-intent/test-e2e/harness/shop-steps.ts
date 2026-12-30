@@ -14,9 +14,9 @@ export const CHECKOUT_FOLDER =
 	"tests/checkout.spec.ts/checkout--guest-buys-a-shirt";
 
 export const STEP_FILE = {
-	add: `${CHECKOUT_FOLDER}/add-the-blue-shirt-to-the-cart.ts`,
-	checkout: `${CHECKOUT_FOLDER}/go-to-checkout.ts`,
-	pay: `${CHECKOUT_FOLDER}/pay-as-email.ts`,
+	add: `${CHECKOUT_FOLDER}/do-add-the-blue-shirt-to-the-cart.ts`,
+	checkout: `${CHECKOUT_FOLDER}/do-go-to-checkout.ts`,
+	pay: `${CHECKOUT_FOLDER}/do-pay-as-email.ts`,
 };
 
 /** Correct step code for the `baseline` shop. */

@@ -39,9 +39,9 @@ async function addSpec(project: Project, file: string, intent: string) {
 		`tests/${file}`,
 		`import { test } from "./fixtures";
 
-test("${intent}", async ({ page, ai }) => {
+test("${intent}", async ({ page, intent }) => {
 	await page.goto("/");
-	await ai.do("${intent}");
+	await intent.do("${intent}");
 });
 `,
 	);
@@ -191,7 +191,7 @@ flow.describe("commit and propose", () => {
 					{
 						decision: {
 							action: "regenerate",
-							steps: [INTENT.add],
+							steps: [`do: ${INTENT.add}`],
 							reason: REASON,
 						},
 					},
@@ -331,10 +331,10 @@ flow.describe("commit and propose", () => {
 			const set = merged.reported;
 			expect(set.passed.map((change) => change.key)).toEqual([
 				ADD_FILE,
-				"tests/second.spec.ts/put-the-blue-shirt-in-the-cart/put-the-blue-shirt-in-the-cart.ts",
+				"tests/second.spec.ts/put-the-blue-shirt-in-the-cart/do-put-the-blue-shirt-in-the-cart.ts",
 			]);
 			expect(set.failed.map((change) => change.key)).toEqual([
-				"tests/third.spec.ts/grab-the-blue-shirt/grab-the-blue-shirt.ts",
+				"tests/third.spec.ts/grab-the-blue-shirt/do-grab-the-blue-shirt.ts",
 			]);
 			expect(merged.test(CHECKOUT_TEST).changes).toHaveLength(1);
 			expect(merged.output).toContain("Step changes from passing tests (2)");

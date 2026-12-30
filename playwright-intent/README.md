@@ -1,6 +1,6 @@
 # playwright-intent
 
-Write Playwright steps in plain language. An agent turns each one into TypeScript once, and every later run replays that code like any other Playwright test.
+Write Playwright steps in plain language. An agent writes reviewable TypeScript for each step. Later runs replay that code. Verifications that return evidence ask the model for a fresh judgment on every run.
 
 ```bash
 npx playwright-intent@latest init

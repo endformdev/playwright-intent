@@ -7,7 +7,7 @@ import type {
 	GenerateTask,
 	IntentAgent,
 } from "./agent";
-import { type OtelActiveSpan, withOtelSpan } from "./otel";
+import { type OtelActiveSpan, modelIdFor, withModelSpan } from "./otel";
 import {
 	defaultPrompts,
 	describeFailure,
@@ -29,7 +29,7 @@ export interface AiSdkAgentOptions {
 	screenshots?: boolean;
 }
 
-/** The built-in agent. `ai` loads lazily, so replaying never needs the peer. */
+/** Load the AI SDK only when a model call is needed. */
 export function createAiSdkAgent(
 	model: LanguageModel,
 	options: AiSdkAgentOptions = {},
@@ -128,8 +128,6 @@ async function runAgent(
 	});
 
 	const messages: ModelMessage[] = [{ role: "user", content: run.prompt }];
-	const modelId = modelIdFor(model);
-	const providerName = providerNameFor(model);
 	let turns = 0;
 	let inputTokens = 0;
 	let outputTokens = 0;
@@ -144,8 +142,9 @@ async function runAgent(
 		let toolChoice = toolChoiceFor(model);
 		while (turns < run.maxTurns) {
 			turns += 1;
-			const result = await withOtelSpan(
-				`chat ${modelId}`,
+			const result = await withModelSpan(
+				model,
+				run.agentName,
 				async (span) => {
 					try {
 						const modelResult = await Promise.race([
@@ -171,17 +170,7 @@ async function runAgent(
 						return null;
 					}
 				},
-				{
-					kind: "client",
-					captureFetch: false,
-					attributes: {
-						"gen_ai.operation.name": "chat",
-						"gen_ai.provider.name": providerName,
-						"gen_ai.request.model": modelId,
-						"gen_ai.agent.name": run.agentName,
-						"playwright_intent.turn": turns,
-					},
-				},
+				turns,
 			);
 			if (!result) {
 				// Some OpenAI-compatible servers ignore the tool choice. Stop
@@ -364,7 +353,7 @@ async function generate(
 	const { end, transcript: lines } = await runAgent(model, session, {
 		agentName: "intent:generate",
 		instructions,
-		prompt: describeTask(task),
+		prompt: describeTask(task, screenshots),
 		maxTurns: task.limits.maxTurns,
 		timeoutMs: task.limits.timeoutMs,
 		screenshots,
@@ -394,7 +383,7 @@ async function diagnose(
 	const { end, transcript: lines } = await runAgent(model, session, {
 		agentName: "intent:diagnose",
 		instructions,
-		prompt: `${describeFailure(task)}\n\nThe page now:\n${formatObservation(observation)}`,
+		prompt: `${describeFailure(task, screenshots)}\n\nThe page now:\n${formatObservation(observation)}`,
 		maxTurns: task.limits.maxTurns,
 		timeoutMs: task.limits.timeoutMs,
 		screenshots,
@@ -523,37 +512,6 @@ function summarizeToolCall(
 function truncate(text: string, maxChars: number): string {
 	if (text.length <= maxChars) return text;
 	return `${text.slice(0, maxChars - 1)}…`;
-}
-
-function modelIdFor(model: LanguageModel): string {
-	return typeof model === "string" ? model : model.modelId;
-}
-
-/**
- * Maps an AI SDK model to an OpenTelemetry `gen_ai.provider.name` value, using
- * well-known GenAI semantic convention names when applicable.
- */
-function providerNameFor(model: LanguageModel): string {
-	if (typeof model === "string") {
-		const prefix = model.includes("/") ? model.split("/")[0] : "";
-		return normalizeProviderName(prefix || "gateway");
-	}
-	return normalizeProviderName(model.provider);
-}
-
-function normalizeProviderName(provider: string): string {
-	const lower = provider.toLowerCase();
-	if (lower === "openai" || lower.startsWith("openai.")) return "openai";
-	if (lower === "anthropic" || lower.startsWith("anthropic.")) {
-		return "anthropic";
-	}
-	if (lower.startsWith("google.vertex")) return "gcp.vertex_ai";
-	if (lower === "google" || lower.startsWith("google.generative-ai")) {
-		return "gcp.gen_ai";
-	}
-	if (lower.includes("bedrock")) return "aws.bedrock";
-	if (lower.startsWith("azure")) return "azure.ai.openai";
-	return lower.split(".")[0] || provider;
 }
 
 /**

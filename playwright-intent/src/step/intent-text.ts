@@ -15,7 +15,7 @@ export function assertVariablesMatch(
 	vars: StepVariables,
 ): void {
 	if (!intent.trim()) {
-		throw new IntentVariablesError("ai.do needs a non-empty intent.");
+		throw new IntentVariablesError("A step needs a non-empty intent.");
 	}
 
 	const placeholders = placeholderNames(intent);

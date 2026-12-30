@@ -53,16 +53,16 @@ export default defineConfig({
 });
 `;
 
-/** The checkout test, written against a `test` that has `ai`. */
+/** The checkout test, written against a `test` that has `intent`. */
 function checkoutSpec(from: string, email = `"guest@example.com"`): string {
 	return `import { expect, test } from "${from}";
 
 test.describe("checkout", () => {
-	test("guest buys a shirt", async ({ page, ai${email === "email" ? ", email" : ""} }) => {
+	test("guest buys a shirt", async ({ page, intent${email === "email" ? ", email" : ""} }) => {
 		await page.goto("/");
-		await ai.do("add the blue shirt to the cart");
-		await ai.do("go to checkout");
-		await ai.do("pay as {email}", { email${email === "email" ? "" : `: ${email}`} });
+		await intent.do("add the blue shirt to the cart");
+		await intent.do("go to checkout");
+		await intent.do("pay as {email}", { email${email === "email" ? "" : `: ${email}`} });
 		await expect(page.getByRole("heading", { name: "Thank you" })).toBeVisible();
 	});
 });
@@ -105,18 +105,18 @@ flow.describe("init", () => {
 			expect(await workspace.npmCalls()).toEqual([INSTALL]);
 			const config = await workspace.read("playwright.config.ts");
 			expect(config).toContain(
-				"import type { IntentOptions, IntentUseOptions } from 'playwright-intent';",
+				"import type { IntentConfig, IntentUseConfig } from 'playwright-intent';",
 			);
 			expect(config).toContain(
 				"const envFile = path.join(__dirname, '.env');\nif (fs.existsSync(envFile)) process.loadEnvFile(envFile);",
 			);
 			expect(config).toContain(
-				"export default defineConfig<IntentUseOptions>({",
+				"export default defineConfig<IntentUseConfig>({",
 			);
 			expect(config).toContain(
-				"reporter: [['html'], ['playwright-intent/reporter', intent]],",
+				"reporter: [['html'], ['playwright-intent/reporter', intentConfig]],",
 			);
-			expect(config).toContain("  use: {\n    intent,\n");
+			expect(config).toContain("  use: {\n    intentConfig,\n");
 			expect(await workspace.read("tests/example.spec.ts")).toContain(
 				"import { test, expect } from 'playwright-intent';",
 			);
@@ -180,7 +180,7 @@ flow.describe("init", () => {
 	);
 
 	flow(
-		"gives a fixtures file the ai fixture, and leaves the tests that import it, and other packages, alone",
+		"gives a fixtures file the intent fixture, and leaves the tests that import it, and other packages, alone",
 		async ({ createWorkspace }) => {
 			const spec = checkoutSpec("./fixtures");
 			const workspace = await createWorkspace({
@@ -226,7 +226,7 @@ flow.describe("init", () => {
 	);
 
 	flow(
-		"gives layered and merged fixtures the ai fixture once",
+		"gives layered and merged fixtures the intent fixture once",
 		async ({ createWorkspace }) => {
 			const account = `import { test as base } from "./user";
 
@@ -282,15 +282,15 @@ export const test = base.extend<{ email: string }>({
 	);
 
 	flow(
-		"stops before writing anything when a fixture is already called ai",
+		"stops before writing anything when a fixture is already called intent",
 		async ({ createWorkspace }) => {
 			const workspace = await createWorkspace({
 				"package.json": ESM_PACKAGE,
 				"playwright.config.ts": SHOP_CONFIG,
 				"tests/fixtures.ts": `import { test as base } from "@playwright/test";
 
-export const test = base.extend<{ ai: string }>({
-	ai: async ({}, use) => {
+export const test = base.extend<{ intent: string }>({
+	intent: async ({}, use) => {
 		await use("our own assistant");
 	},
 });
@@ -302,7 +302,7 @@ export const test = base.extend<{ ai: string }>({
 
 			expect(result.exitCode).toBe(1);
 			expect(result.stderr).toBe(
-				"These fixtures already use names that playwright-intent adds:\n\n  tests/fixtures.ts:4  ai\n\nRename them, then run this again. Nothing was changed.\n",
+				"These fixtures already use names that playwright-intent adds:\n\n  tests/fixtures.ts:4  intent\n\nRename them, then run this again. Nothing was changed.\n",
 			);
 			expect(await workspace.snapshot()).toEqual(before);
 			expect(await workspace.npmCalls()).toEqual([]);
@@ -331,14 +331,14 @@ export default defineConfig({
 					"Left for you",
 					"  1. Add the intent reporter to reporter in playwright.config.ts, next to your own:",
 					"",
-					'       ["playwright-intent/reporter", intent],',
+					'       ["playwright-intent/reporter", intentConfig],',
 				].join("\n"),
 			);
 
 			await workspace.replaceInFile(
 				"playwright.config.ts",
 				'reporter: process.env.CI ? "github" : "list",',
-				'reporter: [[process.env.CI ? "github" : "list"], ["playwright-intent/reporter", intent]],',
+				'reporter: [[process.env.CI ? "github" : "list"], ["playwright-intent/reporter", intentConfig]],',
 			);
 			const again = await workspace.intent("init");
 
@@ -387,7 +387,7 @@ export default defineConfig({
 				SHOP_CONFIG,
 			);
 			expect(await workspace.read("apps/web/playwright.config.ts")).toContain(
-				'["playwright-intent/reporter", intent]',
+				'["playwright-intent/reporter", intentConfig]',
 			);
 		},
 	);

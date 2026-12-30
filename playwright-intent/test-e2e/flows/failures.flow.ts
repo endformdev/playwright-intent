@@ -161,7 +161,7 @@ flow.describe("failures", () => {
 						{
 							decision: {
 								action: "regenerate",
-								steps: [INTENT.add, INTENT.checkout],
+								steps: [`do: ${INTENT.add}`, `do: ${INTENT.checkout}`],
 							},
 						},
 					],
@@ -193,7 +193,9 @@ flow.describe("failures", () => {
 			await project.scriptAgent({
 				diagnose: {
 					[INTENT.add]: [
-						{ decision: { action: "regenerate", steps: [INTENT.add] } },
+						{
+							decision: { action: "regenerate", steps: [`do: ${INTENT.add}`] },
+						},
 					],
 				},
 				generate: { [INTENT.add]: [solved(FIXED_ADD), solved(FIXED_ADD)] },
@@ -290,7 +292,9 @@ flow.describe("failures", () => {
 				diagnose: {
 					outside: [
 						{ decision: { action: "repair", code: "", page: "ready" } },
-						{ decision: { action: "regenerate", steps: [INTENT.pay] } },
+						{
+							decision: { action: "regenerate", steps: [`do: ${INTENT.pay}`] },
+						},
 					],
 				},
 			});
@@ -306,23 +310,26 @@ flow.describe("failures", () => {
 		},
 	);
 
-	flow("use.intent.context reaches the diagnosis", async ({ project }) => {
-		await generateCheckout(project);
-		await project.scriptAgent({
-			diagnose: {
-				[INTENT.add]: [{ decision: { action: "fail", reason: "Checked." } }],
-			},
-		});
+	flow(
+		"use.intentConfig.context reaches the diagnosis",
+		async ({ project }) => {
+			await generateCheckout(project);
+			await project.scriptAgent({
+				diagnose: {
+					[INTENT.add]: [{ decision: { action: "fail", reason: "Checked." } }],
+				},
+			});
 
-		await project.run({
-			shop: "renamed-add-link",
-			failureContext: "This test failed 4 times this week.",
-		});
+			await project.run({
+				shop: "renamed-add-link",
+				failureContext: "This test failed 4 times this week.",
+			});
 
-		expect((await diagnoses(project))[0]?.task).toMatchObject({
-			extraContext: "This test failed 4 times this week.",
-		});
-	});
+			expect((await diagnoses(project))[0]?.task).toMatchObject({
+				extraContext: "This test failed 4 times this week.",
+			});
+		},
+	);
 
 	flow(
 		"a repair that edits an assertion is listed for review",
@@ -352,7 +359,7 @@ flow.describe("failures", () => {
 	flow("retries cap a diagnosis that never converges", async ({ project }) => {
 		await generateCheckout(project);
 		const regenerate = (step: string) => ({
-			decision: { action: "regenerate" as const, steps: [step] },
+			decision: { action: "regenerate" as const, steps: [`do: ${step}`] },
 		});
 		await project.scriptAgent({
 			diagnose: {
@@ -390,8 +397,8 @@ flow.describe("failures", () => {
 			});
 			await project.replaceInFile(
 				"tests/checkout.spec.ts",
-				'await ai.do("pay as {email}", { email: "guest@example.com" });',
-				`await ai.do("pay as {email}", { email: "guest@example.com" });
+				'await intent.do("pay as {email}", { email: "guest@example.com" });',
+				`await intent.do("pay as {email}", { email: "guest@example.com" });
 		await new Promise(() => {});`,
 			);
 

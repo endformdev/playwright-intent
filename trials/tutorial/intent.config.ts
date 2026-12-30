@@ -1,16 +1,16 @@
 import { defineConfig, devices } from "@playwright/test";
-import type { IntentOptions, IntentUseOptions } from "playwright-intent";
+import type { IntentConfig, IntentUseConfig } from "playwright-intent";
 import { allow, fileStore, refuse } from "playwright-intent/file-store";
 
-const intent = {
+const intentConfig = {
 	// Steps come from .intent on Endform, so its runners need no model key.
 	store: fileStore({
 		updates: process.env.ENDFORM === "true" ? refuse() : allow(),
 	}),
 	model: process.env.INTENT_MODEL ?? "openai/gpt-6-luna",
-} satisfies IntentOptions;
+} satisfies IntentConfig;
 
-export default defineConfig<IntentUseOptions>({
+export default defineConfig<IntentUseConfig>({
 	testDir: "./tests-intent",
 	outputDir: "./test-results-intent",
 	timeout: 60_000,
@@ -21,6 +21,6 @@ export default defineConfig<IntentUseOptions>({
 		baseURL:
 			process.env.BASE_URL || "https://endform-playwright-tutorial.vercel.app",
 		trace: "on",
-		intent,
+		intentConfig,
 	},
 });

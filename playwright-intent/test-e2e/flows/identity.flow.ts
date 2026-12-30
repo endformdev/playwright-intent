@@ -18,7 +18,7 @@ flow.describe("step identity", () => {
 
 		const [first] = await project.stepFiles();
 		expect(first).toBe(
-			"tests/checkout.spec.ts/checkout--guest-buys-a-shirt/add-the-blue-shirt-to-the-cart.ts",
+			"tests/checkout.spec.ts/checkout--guest-buys-a-shirt/do-add-the-blue-shirt-to-the-cart.ts",
 		);
 	});
 
@@ -68,7 +68,7 @@ flow.describe("step identity", () => {
 		await project.run();
 
 		const key =
-			"tests/checkout.spec.ts/checkout--guest-buys-a-shirt/go-to-checkout.ts";
+			"tests/checkout.spec.ts/checkout--guest-buys-a-shirt/do-go-to-checkout.ts";
 		const source = await project.readStep(key);
 		await project.writeStep(
 			key,
@@ -95,8 +95,8 @@ flow.describe("step identity", () => {
 		});
 		await project.replaceInFile(
 			"tests/checkout.spec.ts",
-			`await ai.do("${INTENT.add}");`,
-			`await ai.do("${first}");`,
+			`await intent.do("${INTENT.add}");`,
+			`await intent.do("${first}");`,
 		);
 		await project.run();
 		const filesBefore = await project.stepFiles();

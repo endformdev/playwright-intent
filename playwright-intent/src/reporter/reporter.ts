@@ -10,8 +10,8 @@ import { IntentConfigError } from "../errors";
 import {
 	CONFIG_EXAMPLE,
 	type IntentMode,
-	type IntentOptions,
-	type IntentUseOptions,
+	type IntentConfig,
+	type IntentUseConfig,
 	resolveIntentMode,
 } from "../options";
 import { configDirectory, INTENT_DIRECTORY } from "../step/step-path";
@@ -32,7 +32,7 @@ import {
 
 /**
  * Sees every test in a run, which a worker can't. Takes the same options as
- * `use.intent`, and delivers changes for stores that need it. Works under
+ * `use.intentConfig`, and delivers changes for stores that need it. Works under
  * `merge-reports` when it's given `-c`.
  */
 export default class IntentReporter implements Reporter {
@@ -49,7 +49,7 @@ export default class IntentReporter implements Reporter {
 	 * That includes `merge-reports` and `--list`, which don't need it, so a
 	 * failure is left for the workers to report.
 	 */
-	constructor(options: Partial<IntentOptions> & { configDir?: string } = {}) {
+	constructor(options: Partial<IntentConfig> & { configDir?: string } = {}) {
 		const store = options.store;
 		const { configDir } = options;
 		this.#store = store;
@@ -70,7 +70,7 @@ export default class IntentReporter implements Reporter {
 		this.#directory = configDirectory(config);
 		this.#sharded = Boolean(config.shard);
 		this.#suite = suite;
-		if (this.#mode !== "replay" && allIntentProjectsReplay(config)) {
+		if (this.#mode === "auto" && allIntentProjectsReplay(config)) {
 			this.#mode = "replay";
 		}
 		if (!this.#store) assertStoreNeedsNoOptions(config);
@@ -78,7 +78,7 @@ export default class IntentReporter implements Reporter {
 
 	async onEnd(): Promise<void> {
 		await this.#prepared;
-		if (this.#mode === "replay") return;
+		if (this.#mode !== "auto") return;
 		const tests = await Promise.all(
 			(this.#suite?.allTests() ?? []).map(async (test) => ({
 				title: test.titlePath().filter(Boolean).join(" > "),
@@ -126,30 +126,30 @@ export default class IntentReporter implements Reporter {
  */
 function assertStoreNeedsNoOptions(config: FullConfig): void {
 	const needsReporter = config.projects.some((project) => {
-		const intent = (project.use as IntentUseOptions).intent;
+		const intent = (project.use as IntentUseConfig).intentConfig;
 		const store = intent?.store;
 		const mode = resolveIntentMode(intent?.mode, process.env);
 		return (
 			store?.prepare ||
-			(mode !== "replay" && store?.updates?.(process.env).delivered)
+			(mode === "auto" && store?.updates?.(process.env).delivered)
 		);
 	});
 	if (needsReporter) {
 		throw new IntentConfigError(
 			"The store works through playwright-intent/reporter, so pass the " +
-				`reporter the same options as use.intent:\n\n${CONFIG_EXAMPLE}`,
+				`reporter the same options as use.intentConfig:\n\n${CONFIG_EXAMPLE}`,
 		);
 	}
 }
 
 function allIntentProjectsReplay(config: FullConfig): boolean {
 	const intents = config.projects
-		.map((project) => (project.use as IntentUseOptions).intent)
-		.filter((intent): intent is IntentOptions => Boolean(intent));
+		.map((project) => (project.use as IntentUseConfig).intentConfig)
+		.filter((intent): intent is IntentConfig => Boolean(intent));
 	return (
 		intents.length > 0 &&
 		intents.every(
-			(intent) => resolveIntentMode(intent.mode, process.env) === "replay",
+			(intent) => resolveIntentMode(intent.mode, process.env) !== "auto",
 		)
 	);
 }

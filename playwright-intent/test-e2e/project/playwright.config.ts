@@ -2,9 +2,9 @@ import {
 	defaultPrompts,
 	defineConfig,
 	devices,
-	type IntentOptions,
+	type IntentConfig,
 	type IntentStoreProvider,
-	type IntentUseOptions,
+	type IntentUseConfig,
 } from "playwright-intent";
 import {
 	allow,
@@ -64,7 +64,7 @@ function intentReporter() {
 	if (INTENT_E2E_NO_REPORTER) return [];
 	return INTENT_E2E_NO_REPORTER_OPTIONS
 		? ([["playwright-intent/reporter"]] as const)
-		: ([["playwright-intent/reporter", intent]] as const);
+		: ([["playwright-intent/reporter", intentConfig]] as const);
 }
 
 /** `{default}` stands for the built-in text, so flows can build on it. */
@@ -84,16 +84,16 @@ function customPrompts() {
 	};
 }
 
-const intent = {
+const intentConfig = {
 	model: modelScript ? createScriptedModel(modelScript) : undefined,
 	limits: modelScript?.limits,
 	agent: INTENT_E2E_NO_AGENT || modelScript ? undefined : createScriptedAgent(),
 	prompts: customPrompts(),
 	context: () => INTENT_E2E_FAILURE_CONTEXT,
 	store: storeProvider(),
-} satisfies IntentOptions;
+} satisfies IntentConfig;
 
-export default defineConfig<IntentUseOptions>({
+export default defineConfig<IntentUseConfig>({
 	testDir: "./tests",
 	outputDir: "./results",
 	workers: 1,
@@ -109,6 +109,6 @@ export default defineConfig<IntentUseOptions>({
 		baseURL: "http://shop.test",
 		actionTimeout: 1_000,
 		trace: "on",
-		intent,
+		intentConfig,
 	},
 });

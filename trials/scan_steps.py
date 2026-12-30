@@ -16,7 +16,7 @@ def scan(path):
     for line in open(path):
         row = json.loads(line)
         for key, source in row.get("steps", {}).items():
-            body = source.split("Promise<void> {\n", 1)[-1]
+            body = re.split(r"^export default async function\s*\([^)]*\)\s*\{\r?\n", source, maxsplit=1, flags=re.M)[-1]
             steps += 1
             for name, pattern in CHECKS.items():
                 if re.search(pattern, body):

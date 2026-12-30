@@ -1,41 +1,45 @@
 import { expect, test } from "vitest";
-import { slugify, stepKey } from "../src/step/step-path";
+import { slugify, stepFileName, stepKey } from "../src/step/step-path";
 
 test("maps a test to a literal path", () => {
 	expect(
 		stepKey({
+			kind: "do",
 			testFile: "tests/checkout/cart.spec.ts",
 			titles: ["cart", "guest checkout"],
 			intent: "Fill out the checkout",
 		}),
 	).toBe(
-		"tests/checkout/cart.spec.ts/cart--guest-checkout/fill-out-the-checkout.ts",
+		"tests/checkout/cart.spec.ts/cart--guest-checkout/do-fill-out-the-checkout.ts",
 	);
 });
 
 test("separates titles unambiguously", () => {
 	const nested = stepKey({
+		kind: "do",
 		testFile: "a.spec.ts",
 		titles: ["cart", "guest checkout"],
 		intent: "go",
 	});
 	const flat = stepKey({
+		kind: "do",
 		testFile: "a.spec.ts",
 		titles: ["cart - guest checkout"],
 		intent: "go",
 	});
 	expect(nested).not.toBe(flat);
-	expect(flat).toBe("a.spec.ts/cart-guest-checkout/go.ts");
+	expect(flat).toBe("a.spec.ts/cart-guest-checkout/do-go.ts");
 });
 
 test("never contains spaces", () => {
 	expect(
 		stepKey({
+			kind: "do",
 			testFile: "my tests\\sign up.spec.ts",
 			titles: ["sign up"],
 			intent: "fill  in\tthe form",
 		}),
-	).toBe("my-tests/sign-up.spec.ts/sign-up/fill-in-the-form.ts");
+	).toBe("my-tests/sign-up.spec.ts/sign-up/do-fill-in-the-form.ts");
 });
 
 test("keeps the name of a placeholder", () => {
@@ -96,9 +100,19 @@ test("avoids names that Windows reserves", () => {
 test("can't escape the .intent folder", () => {
 	expect(
 		stepKey({
+			kind: "do",
 			testFile: "../tests/a.spec.ts",
 			titles: ["t"],
 			intent: "go",
 		}),
-	).toBe("_/tests/a.spec.ts/t/go.ts");
+	).toBe("_/tests/a.spec.ts/t/do-go.ts");
+});
+
+test("the method prefix fits inside the filename budget", () => {
+	expect(stepFileName({ kind: "verify", intent: "a".repeat(90) })).toBe(
+		`verify-${"a".repeat(57)}.ts`,
+	);
+	expect(
+		Buffer.byteLength(stepFileName({ kind: "do", intent: "猫".repeat(90) })),
+	).toBeLessThanOrEqual(153);
 });

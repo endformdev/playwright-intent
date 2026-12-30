@@ -1,7 +1,24 @@
 import fs from "node:fs";
 import { registerHooks, stripTypeScriptTypes } from "node:module";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { INTENT_DIRECTORY } from "../step/step-path";
+
+// Only change the URL for files this worker has already imported. Node caches
+// each module by URL, including a failed import that a repair can fix.
+const revisions = new Map<string, number>();
+
+export function stepModuleUrl(file: string): string {
+	const revision = revisions.get(file) ?? 0;
+	revisions.set(file, revision);
+	const url = pathToFileURL(file);
+	if (revision) url.searchParams.set("revision", String(revision));
+	return url.href;
+}
+
+export function invalidateStep(file: string): void {
+	const revision = revisions.get(file);
+	if (revision !== undefined) revisions.set(file, revision + 1);
+}
 
 const REGISTERED = Symbol.for("playwright-intent.step-loader");
 const STEP_PATH_SEGMENT = `/${INTENT_DIRECTORY}/`;
@@ -36,6 +53,6 @@ function isStepUrl(url: string): boolean {
 	return (
 		url.startsWith("file:") &&
 		url.includes(STEP_PATH_SEGMENT) &&
-		url.endsWith(".ts")
+		new URL(url).pathname.endsWith(".ts")
 	);
 }

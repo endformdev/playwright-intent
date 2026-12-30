@@ -69,13 +69,13 @@ flow.describe("generating steps", () => {
 				"tests/fixtures.ts",
 				'export { expect } from "playwright-intent";',
 				`export { expect } from "playwright-intent";
-export const goToCheckout = (ai: { do(intent: string): Promise<void> }) =>
-	ai.do("go to checkout");`,
+export const goToCheckout = (intent: { do(intent: string): Promise<void> }) =>
+	intent.do("go to checkout");`,
 			);
 			await project.replaceInFile(
 				"tests/checkout.spec.ts",
-				'await ai.do("go to checkout");',
-				"await goToCheckout(ai);",
+				'await intent.do("go to checkout");',
+				"await goToCheckout(intent);",
 			);
 			await project.replaceInFile(
 				"tests/checkout.spec.ts",
@@ -125,8 +125,8 @@ console.log(Date.now() - start);`,
 			await project.scriptAgent(script);
 			await project.replaceInFile(
 				"tests/checkout.spec.ts",
-				'await ai.do("pay as {email}", { email: "guest@example.com" });',
-				`await ai.do("pay as {email}", { email: "guest@example.com" });
+				'await intent.do("pay as {email}", { email: "guest@example.com" });',
+				`await intent.do("pay as {email}", { email: "guest@example.com" });
 		await page.getByRole("button", { name: "Missing" }).click();`,
 			);
 
@@ -147,8 +147,8 @@ console.log(Date.now() - start);`,
 
 		const calls = await project.agentCalls();
 		expect(calls.at(-1)?.task.previousSteps).toEqual([
-			INTENT.add,
-			INTENT.checkout,
+			`do: ${INTENT.add}`,
+			`do: ${INTENT.checkout}`,
 		]);
 	});
 
@@ -212,7 +212,9 @@ console.log(Date.now() - start);`,
 		async ({ project }) => {
 			const run = await project.run({ withoutAgent: true });
 
-			expect(run.test(CHECKOUT_TEST).errors[0]).toContain("use.intent.model");
+			expect(run.test(CHECKOUT_TEST).errors[0]).toContain(
+				"use.intentConfig.model",
+			);
 		},
 	);
 });

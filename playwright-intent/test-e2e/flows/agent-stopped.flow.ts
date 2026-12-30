@@ -82,8 +82,8 @@ flow.describe("an agent that never answers", () => {
 			const before = await stepContents(project);
 			await project.replaceInFile(
 				"tests/checkout.spec.ts",
-				`await ai.do("${INTENT.checkout}");`,
-				'await ai.do("open the checkout");',
+				`await intent.do("${INTENT.checkout}");`,
+				'await intent.do("open the checkout");',
 			);
 
 			const run = await project.run();

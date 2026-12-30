@@ -18,7 +18,7 @@ flow.describe("traces and errors", () => {
 		const { actions, sources } = replay.test(CHECKOUT_TEST).trace();
 		expect(actions).toContainEqual(
 			expect.objectContaining({
-				file: "add-the-blue-shirt-to-the-cart.ts",
+				file: "do-add-the-blue-shirt-to-the-cart.ts",
 				line: clickLine,
 			}),
 		);
@@ -39,20 +39,23 @@ flow.describe("traces and errors", () => {
 		expect(snippet).toContain("Add blue shirt");
 	});
 
-	flow("an ai.do step points at the user's own test", async ({ project }) => {
-		await project.scriptAgent(checkoutScript());
-		await project.run();
+	flow(
+		"an intent.do step points at the user's own test",
+		async ({ project }) => {
+			await project.scriptAgent(checkoutScript());
+			await project.run();
 
-		const replay = await project.run();
+			const replay = await project.run();
 
-		const { actions } = replay.test(CHECKOUT_TEST).trace();
-		expect(actions).toContainEqual(
-			expect.objectContaining({
-				title: `ai: ${INTENT.add}`,
-				file: "checkout.spec.ts",
-			}),
-		);
-	});
+			const { actions } = replay.test(CHECKOUT_TEST).trace();
+			expect(actions).toContainEqual(
+				expect.objectContaining({
+					title: `intent.do: ${INTENT.add}`,
+					file: "checkout.spec.ts",
+				}),
+			);
+		},
+	);
 });
 
 function lineContaining(source: string, text: string): number {

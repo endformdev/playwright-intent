@@ -17,8 +17,8 @@ npx playwright-intent@latest init
 
 - Asks where the agent's model comes from: Vercel AI Gateway, or your own OpenAI, Anthropic or Google key. It marks the ones whose key it finds in the environment or `.env`. See [Choosing a provider](#choosing-a-provider).
 - Installs `playwright-intent`, and the provider's AI SDK package if you chose one.
-- Adds the intent options to `playwright.config.ts`, passes them to `use.intent` and to the reporter, and loads `.env` from the config's folder with Node's `process.loadEnvFile`. The rest of the config stays as it is.
-- Switches every import of `test` from `@playwright/test` to `playwright-intent`. `playwright-intent` re-exports everything from Playwright, so tests that don't call `ai.do` work as before.
+- Adds the intent options to `playwright.config.ts`, passes them to `use.intentConfig` and to the reporter, and loads `.env` from the config's folder with Node's `process.loadEnvFile`. The rest of the config stays as it is.
+- Switches every import of `test` from `@playwright/test` to `playwright-intent`. `playwright-intent` re-exports everything from Playwright, so tests that don't use the `intent` fixture work as before.
 - Adds `.env` to `.gitignore`.
 
 When it's done, it lists what it changed and anything left for you, like adding the provider's key to `.env`. If the key is already there, it checks that the provider accepts it and has the model, without generating anything. If the repository has a `.vscode` folder, it also says how to recommend the [VS Code extension](editor-support.md). Running it again only does what's still missing, so it also checks a setup.
@@ -44,7 +44,7 @@ Suites keep their own fixtures. In a fixtures file built with `base.extend`, onl
 
 Two cases are left for you:
 
-- If a fixture or option is already called `ai` or `intent`, `init` stops before writing anything, and names the file and line. Rename it, then run `init` again.
+- If a fixture or option is already called `intent` or `intentConfig`, `init` stops before writing anything, and names the file and line. Rename it, then run `init` again.
 - If tests take `test` from a package, like a shared one in a monorepo, that package needs the change. Or extend its `test` where you import it, with `createIntentTest(base)` from `playwright-intent`.
 
 Component tests aren't changed.

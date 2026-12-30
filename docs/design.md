@@ -1,14 +1,15 @@
 # Design
 
-`playwright-intent` turns natural-language steps into TypeScript. The first run generates the code with an agent. Later runs replay it as normal Playwright code, so it's deterministic, reviewable, and visible in traces.
+`playwright-intent` turns natural-language steps into TypeScript. The first run generates the code with an agent. Later runs replay it as normal Playwright code, which you can review in the repository and Playwright traces.
 
 ```ts
 import { test } from "playwright-intent";
 
-test("checkout", async ({ page, ai }) => {
+test("checkout", async ({ page, intent }) => {
 	await page.goto("/shop");
-	await ai.do("add the cheapest shirt to the cart");
-	await ai.do("check out as {email}", { email });
+	await intent.do("add the cheapest shirt to the cart");
+	await intent.do("check out as {email}", { email });
+	await intent.verify("the confirmation is visible");
 });
 ```
 
@@ -17,18 +18,40 @@ test("checkout", async ({ page, ai }) => {
 A step's path is a literal translation of where it's called from, with no hashes or lockfile:
 
 ```text
-.intent/tests/checkout/cart.spec.ts/cart--guest-checkout/fill-out-the-checkout.ts
+.intent/tests/checkout/cart.spec.ts/cart--guest-checkout/do-fill-out-the-checkout.ts
 ```
 
 Every name is lowercased and keeps only letters, digits, `.`, `_` and `-`, so paths work unquoted in shells, globs, `.gitignore` and URLs on macOS, Linux and Windows. Spaces and other characters become `-`, apostrophes are dropped, and `{email}` becomes `email`. Describe and test titles are joined with `--`. Names are cut to 64 characters, and Windows reserved names like `con` get a leading `_`.
 
-`.intent` sits beside the Playwright config. Each file's header holds the exact intent and test:
+`.intent` sits beside the Playwright config. Each filename starts with `do-` or `verify-`. The header holds the kind, exact intent and test.
 
 - A changed intent is a cache miss.
 - A different test is a loud error, because two titles collided.
 - Two intents that map to the same file name in one test are also a loud error.
 
-Steps receive `{ page, context, request, expect, vars }` and may only use `import type`, so changes to other helpers can't break them.
+Actions receive `{ page, context, request, expect, vars }`. They can use assertions to establish readiness or confirm progress.
+
+## Verification
+
+A verification receives `{ page, expect, vars }`. A proxy guards Playwright calls during exploration, execution and diagnosis. It wraps chained locators and frames and rejects interactions such as clicks, navigation and arbitrary evaluation. It protects against accidental actions. Generated TypeScript still runs in the test worker with the worker's privileges. Review it before running it in CI.
+
+The agent prefers deterministic checks. For example, a generated cart check might contain just this line.
+
+```ts
+await expect(page.getByTestId("cart-count")).toHaveText("1");
+```
+
+A subjective check can instead return evidence.
+
+```ts
+return await page.getByTestId("confirmation").innerText();
+```
+
+The runner executes the final verification function on generation, after a repair that can continue, and on replay. A thrown error fails the check. A successful return of `undefined` completes it. Every other return value, including `false` and `null`, is evidence. Use JSON data or screenshot buffers. Setting `screenshots: false` rejects image evidence.
+
+The judge receives the criterion and evidence in a single request to the configured model without browser tools. The criterion keeps placeholder names. Values can reach the model in evidence, so keep it narrow. The judge returns a boolean verdict and a reason, attached to the Playwright result. Each call extends the test timeout by the configured model budget. A negative judgment or provider error fails the test without repair. The cache stores code only. Each retry collects and judges fresh evidence.
+
+The judge can run under `refuse()` and `replay`. Only `no-model` disables it. See [Replay mode](stores-and-updates.md#replay-mode).
 
 ## Running steps
 
@@ -38,7 +61,7 @@ Code always runs from disk, because Playwright reads the file for snippets and t
 
 ## Storing steps
 
-One intent options object goes to both `use.intent` and the reporter's options. The fixture and the reporter read the same store, so they agree on whether a change is allowed and how it's kept. A reporter option keeps its functions under `merge-reports`, where `use` is stripped.
+One intent options object goes to both `use.intentConfig` and the reporter's options. The fixture and the reporter read the same store, so they agree on whether a change is allowed and how it's kept. A reporter option keeps its functions under `merge-reports`, where `use` is stripped.
 
 `store` is required, and it decides two things: whether the agent may change steps in this run, and what keeps a change once it's made. A generated step is only useful if something keeps it, and that depends on where the run happens, so nobody should get it by default. For the file store that's `updates`, and a file store can't be set up without it.
 
@@ -92,42 +115,46 @@ A run costs one GET, plus a GET and a PUT when it changed something. R2 charges 
 
 The library owns the browser, cache and limits. An `IntentAgent` observes, runs code through its session, and returns one outcome. Exploration is never saved.
 
-Users choose a model, not an agent. People should be able to bring their plan or provider, but not their own agent loop, so `use.intent.agent` is only a hook for this library's tests.
+Users choose a model, not an agent. People should be able to bring their plan or provider, but not their own agent loop, so `use.intentConfig.agent` is only a hook for this library's tests.
 
-The built-in agent takes any AI SDK model, so `use.intent.model` can be a provider's model or a Vercel AI Gateway id like `"openai/gpt-6-luna"`. It explores with `run` and `look`, then ends with `finish` or `fail`. Each generation attaches a transcript to the test. Observations list the page's test ids, because the ARIA snapshot doesn't show them. `screenshots: false` drops `look`, for models that can't read images, since every `run` result already has the page's ARIA snapshot.
+The built-in agent takes any AI SDK model, so `use.intentConfig.model` can be a provider's model or a Vercel AI Gateway id like `"openai/gpt-6-luna"`. It explores with `run` and `look`, then ends with `finish` or `fail`. Each generation attaches a transcript to the test. Observations list the page's test ids, because the ARIA snapshot doesn't show them. `screenshots: false` drops `look`, for models that can't read images, since every `run` result already has the page's ARIA snapshot.
 
 Every call acts on the same live page, so the agent should see what each did before deciding the next. OpenAI and Anthropic are asked for one call per turn. Other providers, like Google, can still batch calls, so a turn's calls run one at a time, in order, with `toolCallConcurrency: 1`. Each turn is its own `generateText` call with the conversation carried over, so a turn that breaks a rule never loses what earlier turns did on the page. Parallel `run` calls would interleave their actions, and one finishing would reset the timeout the other's actions use. Once a `run` fails, the turn's later `run` calls get a result saying they were skipped, because they were written for a page that isn't there. An end tool only counts when it's the turn's only call, so one that comes with others gets a result saying it was ignored, and the loop goes on. A reply with no tool call gets a reminder to call one. Newer Claude models reject a forced tool choice, so every Claude model gets `auto`, and so does any provider that answers without a tool despite `required`. All of these turns count toward `maxTurns`.
 
-Everything the model reads is in `src/agent/prompts.ts`. The two prompts, `generate` and `diagnose`, say what good work looks like. They're exported as `defaultPrompts`, and `use.intent.prompts` can extend or replace them. The tools can't change, so how to use them correctly lives in the tool descriptions, where a custom prompt can't remove it. A prompt can't get around the limits the library enforces, but it can produce worse code.
+The generation and diagnosis prompts live in `src/agent/prompts.ts`. The two prompts, `generate` and `diagnose`, say what good work looks like. They're exported as `defaultPrompts`, and `use.intentConfig.prompts` can extend or replace them. The tools can't change, so how to use them correctly lives in the tool descriptions, where a custom prompt can't remove it. A prompt can't get around the limits the library enforces, but it can produce worse code.
 
-Each task includes the test file as it is on disk, with the line of the current `ai.do`, so the agent can see the hand-written code around a step. The file isn't filtered, so values written in the test reach the model. Secrets belong in environment variables.
+Each task includes the test file as it is on disk, with the line of the current step, so the agent can see the hand-written code around a step. The file isn't filtered, so values written in the test reach the model. Secrets belong in environment variables.
 
-| Outcome           | Saved | Test                          |
-| ----------------- | ----- | ----------------------------- |
-| `solved`, `ready` | Yes   | Continues                     |
-| `solved`, `dirty` | Yes   | Fails, and a retry replays it |
-| `failed`          | No    | Fails                         |
+| Outcome           | `intent.do`                            | `intent.verify`                                      |
+| ----------------- | -------------------------------------- | ---------------------------------------------------- |
+| `solved`, `ready` | Save and continue                      | Run the verification and save it only if it passes   |
+| `solved`, `dirty` | Save and fail so a retry can replay it | Fail without saving so a retry can generate it again |
+| `failed`          | Fail without saving                    | Fail without saving                                  |
 
-The first normal replay shows whether a generated step works.
+Actions already took place during exploration. The first normal replay exercises the complete saved action.
+
+For a new or repaired verification, the runner executes the final TypeScript in Playwright's output directory for this attempt. It uses the same loader, read-only page and judge as replay. Only a passing verification reaches the store or produces a change for review. If the check fails, the report includes the attempted code. A failed repair leaves the previous file intact.
 
 ## Regenerating steps
 
 A missing step is generated and a failing one is diagnosed, unless the store's `updates` stop it. To regenerate steps, delete their files from `.intent`, and the next run generates them again.
 
-Configuration lives only in `playwright.config.ts`, in the intent options passed to `use.intent` and the reporter.
+Configuration lives only in `playwright.config.ts`, in the intent options passed to `use.intentConfig` and the reporter.
 
 ## Failures
 
 Retries are the only rewind, because a fixture can't restart a test. Unless the store's `updates` stop it, the agent diagnoses each failure on the live page and returns one decision:
 
-| Decision          | Cache               | Test                           |
-| ----------------- | ------------------- | ------------------------------ |
-| `repair`, `ready` | Replaces the step   | Continues                      |
-| `repair`, `dirty` | Replaces the step   | Fails, and a retry replays it  |
-| `regenerate`      | Deletes named steps | Fails, and a retry redoes them |
-| `fail`            | No change           | Fails with the diagnosis       |
+| Decision          | `intent.do`                                        | `intent.verify`                               |
+| ----------------- | -------------------------------------------------- | --------------------------------------------- |
+| `repair`, `ready` | Replace the step                                   | Replace the step only after the repair passes |
+| `repair`, `dirty` | Replace the step and fail so a retry can replay it | Keep the original and fail                    |
+| `regenerate`      | Delete named steps and fail                        | Delete named steps and fail                   |
+| `fail`            | Keep the original and fail                         | Keep the original and fail                    |
 
-`use.intent.context` adds text to the diagnosis, like Endform's failure history.
+A retry generates deleted steps again. A repair suggested during teardown cannot run a verification on the live page, so the runner keeps the existing verification.
+
+`use.intentConfig.context` adds text to the diagnosis, like Endform's failure history.
 
 The agent's reasons appear in the run output and as `intent` annotations, and each diagnosis attaches a transcript. If the diagnosis itself fails, the test keeps its own error.
 
@@ -149,7 +176,7 @@ With `allow()` or `refuse()` none of this happens: there are no records, and no 
 
 In CI, `refuse()` stays red until someone reruns locally, and `allow()` goes green on code nobody reviewed that's lost with the machine. `commit()` and `propose()` make CI produce a fix someone can review.
 
-Saved changes follow the same rule as any other run: `ready` carries on in the same attempt, and `dirty` fails it so a retry can replay from a clean page. A change is delivered if its test ended up passing. Its code may not have been replayed as a whole yet, so the next CI run on the branch is what replays it.
+A change is delivered if its test ended up passing. The next CI run on the branch may be the first to replay a saved action in full. Every saved verification has already passed once.
 
 | Policy      | Once the test passes                          | Run                    |
 | ----------- | --------------------------------------------- | ---------------------- |
@@ -165,12 +192,12 @@ An attempt only gets one diagnosis, so each broken step past the first needs a r
 ### The reporter
 
 ```ts
-reporter: [["list"], ["playwright-intent/reporter", intent]],
+reporter: [["list"], ["playwright-intent/reporter", intentConfig]],
 ```
 
 Gathering a run's fixes needs something that sees every test. A reporter is the only hook that works on plain Playwright, sharded CI and Endform: `globalTeardown` runs before results exist, and Endform removes it on lambdas. `playwright merge-reports` runs reporters too, so sharded CI gets one set of changes. Playwright's plugin hook, `config["@playwright/test"].plugins`, is private and wouldn't run under `merge-reports`.
 
-It's an explicit line, and only `commit()` and `propose()` need it. The fixture doesn't check for it, because a sharded run's reporter is in the merge job. A reporter given no options looks at `use.intent` in each project when the tests run, and throws `IntentConfigError` if the store delivers its changes. Under `merge-reports`, `use` is stripped, so there's nothing to check.
+It's an explicit line, and only `commit()` and `propose()` need it. The fixture doesn't check for it, because a sharded run's reporter is in the merge job. A reporter given no options looks at `use.intentConfig` in each project when the tests run, and throws `IntentConfigError` if the store delivers its changes. Under `merge-reports`, `use` is stripped, so there's nothing to check.
 
 - A change counts as passed when an attempt saved it and that attempt or a later one of the same test passed.
 - Browser projects share steps, so a file that a failed test also wrote is left out.
@@ -202,7 +229,7 @@ Pull requests from forks and Dependabot get a read-only token and no secrets, so
 - The config is edited, not regenerated. The exported object is found with the copy of Babel that Playwright parses tests with, from `playwright/lib/transform/babelBundle`, so the command bundles no parser. Only the missing parts are added as text, so formatting and comments survive. A part that isn't a literal, like a conditional `reporter`, is left for the user with the exact code to add.
 - That Babel isn't documented. If it can't be loaded, the config and import changes are left for the user, and everything else still happens.
 - Nothing is added to the user's project but `playwright-intent`. `.env` is loaded with Node's `process.loadEnvFile`, and prompts use `node:readline`.
-- Fixtures keep working because of one rule: every import of `test` from `@playwright/test` becomes one from `playwright-intent`. A fixture or option already called `ai` or `intent` stops it before anything is written.
+- Fixtures keep working because of one rule: every import of `test` from `@playwright/test` becomes one from `playwright-intent`. A fixture or option already called `intent` or `intentConfig` stops it before anything is written.
 - Every answer is gathered before anything is written, and the install runs last. Each part checks whether it's already done, so running it again only adds what's missing.
 - It only prompts with a TTY. Otherwise it takes defaults, and stops with the command to run when it can't choose, so agents and scripts can run it. The key is read from the environment or `.env`, and never taken as an option.
 - It asks which provider to use: the Gateway, OpenAI, Anthropic or Google. Without a terminal, it takes `--provider`, or the first provider whose key is set, or the Gateway. The provider's package is pinned to the major version that matches this library's `ai`.
@@ -210,8 +237,8 @@ Pull requests from forks and Dependabot get a read-only token and no secrets, so
 
 ## Defaults taken for the MVP
 
-- `ai.do` returns nothing. Hand-written Playwright reads values from the page.
-- Generation asks for a closing assertion in every step, but doesn't enforce it.
+- `intent.do` returns nothing. Hand-written Playwright reads values from the page.
+- Closing assertions are optional for actions.
 - Agent limits are 30 turns and 3 minutes.
 - Support is Node 24 and Playwright `>=1.60`.
 
@@ -225,8 +252,6 @@ See [open-questions.md](open-questions.md) for postponed questions, and [step-qu
 - Pruning orphaned files, and letting steps import helpers.
 - Setting up CI in `init`: passing the key to the workflow, and the permissions `commit()` and `propose()` need.
 - A summary reporter, and type-checking step files.
-- `ai.expect`.
-- Replacing a step mid-process. Node caches each import, so a test that repeats in the same worker after a repair, with `--repeat-each`, replays the old code until the next process.
 
 ### Using a ChatGPT plan
 

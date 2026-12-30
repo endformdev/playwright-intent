@@ -132,6 +132,17 @@ test("without screenshots there's no look tool", async () => {
 	expect(tools).toEqual(["run", "finish", "fail"]);
 });
 
+test("verification generation knows when it cannot return images", async () => {
+	const model = mockModel([[finish("code")]]);
+	await createAiSdkAgent(model, { screenshots: false }).generate(
+		{ ...TASK, kind: "verify" },
+		fakeSession(),
+	);
+	const request = JSON.stringify(model.doGenerateCalls[0]?.prompt);
+	expect(request).toContain("Screenshots are disabled");
+	expect(request).not.toContain("screenshot buffers");
+});
+
 test("Claude models aren't forced to call a tool", async () => {
 	const claude = mockModel([[finish("code")]], "claude-opus-5-5");
 	const other = mockModel([[finish("code")]], "gpt-6-luna");
@@ -380,9 +391,13 @@ test("ends Model thinking OTel span before executing tools and suppresses fetch 
 });
 
 const TASK: GenerateTask = {
+	kind: "do",
 	intent: "open the menu",
 	testTitle: "menu",
-	testFile: { path: "menu.spec.ts", source: "await ai.do('open the menu');" },
+	testFile: {
+		path: "menu.spec.ts",
+		source: "await intent.do('open the menu');",
+	},
 	variableNames: [],
 	previousSteps: [],
 	limits: { maxTurns: 10, timeoutMs: 10_000 },

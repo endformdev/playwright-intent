@@ -1,3 +1,5 @@
+import type { LanguageModel } from "ai";
+
 const PLAYWRIGHT_OTEL_RUNTIME_SYMBOL = Symbol.for(
 	"playwright-opentelemetry.runtime",
 );
@@ -60,18 +62,56 @@ function getOtelRuntime(): PlaywrightOtelRuntime | undefined {
 	return undefined;
 }
 
+export function modelIdFor(model: LanguageModel): string {
+	return typeof model === "string" ? model : model.modelId;
+}
+
 /**
- * Emits a custom OpenTelemetry span when `playwright-opentelemetry` is active
- * in the worker, or runs `fn` directly with a no-op span otherwise.
+ * Maps an AI SDK model to an OpenTelemetry `gen_ai.provider.name` value, using
+ * well-known GenAI semantic convention names when applicable.
  */
-export function withOtelSpan<T>(
-	name: string,
-	fn: (span: OtelActiveSpan) => T | Promise<T>,
-	options?: OtelWithSpanOptions,
+function providerNameFor(model: LanguageModel): string {
+	if (typeof model === "string") {
+		const prefix = model.includes("/") ? model.split("/")[0] : "";
+		return normalizeProviderName(prefix || "gateway");
+	}
+	return normalizeProviderName(model.provider);
+}
+
+function normalizeProviderName(provider: string): string {
+	const lower = provider.toLowerCase();
+	if (lower === "openai" || lower.startsWith("openai.")) return "openai";
+	if (lower === "anthropic" || lower.startsWith("anthropic.")) {
+		return "anthropic";
+	}
+	if (lower.startsWith("google.vertex")) return "gcp.vertex_ai";
+	if (lower === "google" || lower.startsWith("google.generative-ai")) {
+		return "gcp.gen_ai";
+	}
+	if (lower.includes("bedrock")) return "aws.bedrock";
+	if (lower.startsWith("azure")) return "azure.ai.openai";
+	return lower.split(".")[0] || provider;
+}
+
+/** Trace the model call without capturing the underlying request or evidence. */
+export function withModelSpan<T>(
+	model: LanguageModel,
+	agent: "intent:generate" | "intent:diagnose" | "intent:judge",
+	fn: (span: OtelActiveSpan) => Promise<T>,
+	turn?: number,
 ): Promise<T> {
 	const runtime = getOtelRuntime();
-	if (!runtime) {
-		return Promise.resolve().then(() => fn(NOOP_SPAN));
-	}
-	return runtime.withSpan(name, fn, options);
+	if (!runtime) return fn(NOOP_SPAN);
+	const modelId = modelIdFor(model);
+	return runtime.withSpan(`chat ${modelId}`, fn, {
+		kind: "client",
+		captureFetch: false,
+		attributes: {
+			"gen_ai.operation.name": "chat",
+			"gen_ai.provider.name": providerNameFor(model),
+			"gen_ai.request.model": modelId,
+			"gen_ai.agent.name": agent,
+			"playwright_intent.turn": turn,
+		},
+	});
 }

@@ -1,7 +1,7 @@
 {
 	"name": "playwright-intent-vscode",
 	"displayName": "Playwright Intent",
-	"description": "Go from an ai.do intent to the step it runs, and see the step's code on hover.",
+	"description": "Go from an intent.do or intent.verify call to the step it runs, and see the step's code on hover.",
 	"version": "0.1.0",
 	"private": true,
 	"type": "module",

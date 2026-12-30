@@ -9,33 +9,34 @@ import type { IntentStoreProvider } from "./store/store";
  * - `"auto"` (default): replay cached steps, and generate/diagnose/repair
  *   according to the store's `updates` policy.
  * - `"replay"`: replay cached steps only; never start the agent, never write
- *   or delete steps, and skip delivery in the reporter.
+ *   or delete steps, and skip delivery. Returned evidence still needs a judge.
+ * - "no-model": like replay, but fail if a verification needs a judge.
  */
-export type IntentMode = "auto" | "replay";
+export type IntentMode = "auto" | "replay" | "no-model";
 
 export const INTENT_MODE_ENV = "PLAYWRIGHT_INTENT_MODE";
 
 export interface IntentLimits {
 	/** Maximum agent turns for one generation or diagnosis. */
 	maxTurns: number;
-	/** Maximum time for one generation or diagnosis. */
+	/** Maximum time for one generation, diagnosis or judgment. */
 	timeoutMs: number;
 }
 
 /**
- * Pass the same object to `use.intent` and to `playwright-intent/reporter`,
+ * Pass the same object to `use.intentConfig` and to `playwright-intent/reporter`,
  * so tests and the reporter agree on where steps go.
  */
-export interface IntentOptions {
+export interface IntentConfig {
 	/**
-	 * The model the built-in agent writes steps with: a Vercel AI Gateway id
+	 * The model used to write steps and judge evidence: a Vercel AI Gateway id
 	 * like `"openai/gpt-6-luna"`, or an AI SDK model from a provider package.
 	 *
 	 * @see https://endform.dev/docs/intent/models
 	 */
 	model?: LanguageModel;
 	/**
-	 * Whether the agent can take screenshots of the page. Turn it off for models
+	 * Whether the agent and judge accept screenshots. Turn it off for models
 	 * that can't read images, and for OpenAI-compatible providers that can't
 	 * take images in tool results. The agent still reads the page's ARIA
 	 * snapshot. On by default.
@@ -55,7 +56,7 @@ export interface IntentOptions {
 	/** Where steps are stored, and how the agent's changes to them are kept. */
 	store: IntentStoreProvider;
 	/**
-	 * Execution mode for intent steps (`"auto"` or `"replay"`). Overridden by
+	 * Execution mode for intent steps (`"auto"`, `"replay"` or `"no-model"`). Overridden by
 	 * the `PLAYWRIGHT_INTENT_MODE` environment variable when set.
 	 */
 	mode?: IntentMode;
@@ -64,9 +65,9 @@ export interface IntentOptions {
 	limits?: Partial<IntentLimits>;
 }
 
-/** Pass to `defineConfig<IntentUseOptions>` to type `use.intent`. */
-export interface IntentUseOptions {
-	intent?: IntentOptions;
+/** Pass to `defineConfig<IntentUseConfig>` to type `use.intentConfig`. */
+export interface IntentUseConfig {
+	intentConfig?: IntentConfig;
 }
 
 export const DEFAULT_LIMITS: IntentLimits = {
@@ -74,14 +75,14 @@ export const DEFAULT_LIMITS: IntentLimits = {
 	timeoutMs: 180_000,
 };
 
-export const CONFIG_EXAMPLE = `const intent = {
+export const CONFIG_EXAMPLE = `const intentConfig = {
 	model,
 	store: fileStore({ updates: { local: allow(), ci: refuse() } }),
-} satisfies IntentOptions;
+} satisfies IntentConfig;
 
-export default defineConfig<IntentUseOptions>({
-	reporter: [["list"], ["playwright-intent/reporter", intent]],
-	use: { intent },
+export default defineConfig<IntentUseConfig>({
+	reporter: [["list"], ["playwright-intent/reporter", intentConfig]],
+	use: { intentConfig },
 });`;
 
 export type IntentModeSource = "env" | "option" | "default";
@@ -95,19 +96,23 @@ export function resolveIntentModeWithSource(
 ): { mode: IntentMode; source: IntentModeSource } {
 	const rawEnv = env[INTENT_MODE_ENV]?.trim();
 	if (rawEnv) {
-		if (rawEnv === "auto" || rawEnv === "replay") {
+		if (rawEnv === "auto" || rawEnv === "replay" || rawEnv === "no-model") {
 			return { mode: rawEnv, source: "env" };
 		}
 		throw new IntentConfigError(
-			`Invalid ${INTENT_MODE_ENV}="${rawEnv}". Expected "auto" or "replay".`,
+			`Invalid ${INTENT_MODE_ENV}="${rawEnv}". Expected "auto", "replay" or "no-model".`,
 		);
 	}
 	if (optionMode !== undefined) {
-		if (optionMode === "auto" || optionMode === "replay") {
+		if (
+			optionMode === "auto" ||
+			optionMode === "replay" ||
+			optionMode === "no-model"
+		) {
 			return { mode: optionMode, source: "option" };
 		}
 		throw new IntentConfigError(
-			`Invalid use.intent.mode="${String(optionMode)}". Expected "auto" or "replay".`,
+			`Invalid use.intentConfig.mode="${String(optionMode)}". Expected "auto", "replay" or "no-model".`,
 		);
 	}
 	return { mode: "auto", source: "default" };
@@ -115,7 +120,7 @@ export function resolveIntentModeWithSource(
 
 /**
  * Resolves the effective execution mode from `PLAYWRIGHT_INTENT_MODE` (takes
- * precedence) and `use.intent.mode`, defaulting to `"auto"`.
+ * precedence) and `use.intentConfig.mode`, defaulting to `"auto"`.
  */
 export function resolveIntentMode(
 	optionMode?: IntentMode,
@@ -124,21 +129,21 @@ export function resolveIntentMode(
 	return resolveIntentModeWithSource(optionMode, env).mode;
 }
 
-/** `use` is partial in Playwright's types, so `intent` can be left out. */
-export function assertIntentOptions(
-	options: Partial<IntentOptions> | undefined,
-): asserts options is IntentOptions {
+/** `use` is partial in Playwright's types, so `intentConfig` can be left out. */
+export function assertIntentConfig(
+	options: Partial<IntentConfig> | undefined,
+): asserts options is IntentConfig {
 	if (!options?.store?.updates) {
 		throw new IntentConfigError(
-			"Set use.intent.store in playwright.config.ts, and pass the same " +
+			"Set use.intentConfig.store in playwright.config.ts, and pass the same " +
 				"options to the reporter. `npx playwright-intent init` does both for " +
 				`you, or add them yourself:\n\n${CONFIG_EXAMPLE}`,
 		);
 	}
 	if (options.agent && options.prompts) {
 		throw new IntentConfigError(
-			"use.intent.prompts only applies to the built-in agent, so it can't " +
-				"be combined with use.intent.agent.",
+			"use.intentConfig.prompts only applies to the built-in agent, so it can't " +
+				"be combined with use.intentConfig.agent.",
 		);
 	}
 }

@@ -151,9 +151,9 @@ flow.describe("remote store", () => {
 				"tests/second.spec.ts",
 				`import { test } from "./fixtures";
 
-test("second", async ({ page, ai }) => {
+test("second", async ({ page, intent }) => {
 	await page.goto("/");
-	await ai.do("put the blue shirt in the cart");
+	await intent.do("put the blue shirt in the cart");
 });
 `,
 			);
@@ -269,7 +269,7 @@ test("second", async ({ page, ai }) => {
 
 			expect(run.exitCode).toBe(1);
 			expect(run.output).toContain(
-				"pass the reporter the same options as use.intent",
+				"pass the reporter the same options as use.intentConfig",
 			);
 			expect(cacheApi.requests).toEqual([]);
 		},

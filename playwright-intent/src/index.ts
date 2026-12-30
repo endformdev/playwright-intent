@@ -25,7 +25,7 @@ export type { IntentPrompts } from "./agent/prompts";
 export { defaultPrompts } from "./agent/prompts";
 export * from "./errors";
 export type {
-	Ai,
+	Intent,
 	IntentActions,
 	IntentFixtures,
 } from "./fixture/intent-fixture";
@@ -34,11 +34,11 @@ export {
 	INTENT_MODE_ENV,
 	type IntentLimits,
 	type IntentMode,
-	type IntentOptions,
-	type IntentUseOptions,
+	type IntentConfig,
+	type IntentUseConfig,
 } from "./options";
 export type { StepVariables } from "./step/intent-text";
-export type { StepContext } from "./step/run-step";
+export type { StepContext, VerifyContext } from "./step/run-step";
 export type { ChangeRecord } from "./store/change-record";
 export type { ChangeSet, RunChange, RunDiagnosis } from "./reporter/change-set";
 export type {

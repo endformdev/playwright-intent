@@ -342,7 +342,7 @@ export function scanFile(code: string, file: string, parse: Parse): FileScan {
 			for (const property of node.arguments[0].properties as Node[]) {
 				const name = keyName(property);
 				if (
-					(name === "ai" || name === "intent") &&
+					(name === "intentConfig" || name === "intent") &&
 					(knownPlaywright || isFixture(property))
 				) {
 					scan.conflicts.push({

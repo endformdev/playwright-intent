@@ -4,16 +4,20 @@ import type { FailureContextProvider, IntentAgent } from "../agent/agent";
 import { createAiSdkAgent } from "../agent/ai-sdk-agent";
 import type { SessionOptions } from "../agent/session";
 import {
-	assertIntentOptions,
+	assertIntentConfig,
 	DEFAULT_LIMITS,
+	type IntentConfig,
 	type IntentLimits,
 	type IntentMode,
 	type IntentModeSource,
-	type IntentOptions,
 	resolveIntentModeWithSource,
 } from "../options";
 import type { RunningStep } from "../step/handle-failure";
-import { configDirectory, INTENT_DIRECTORY } from "../step/step-path";
+import {
+	configDirectory,
+	INTENT_DIRECTORY,
+	type Step,
+} from "../step/step-path";
 import type { IntentStore, StepUpdates } from "../store/store";
 
 const REPLAY_UPDATES: StepUpdates = {
@@ -28,6 +32,8 @@ export interface TestScope {
 	modeSource: IntentModeSource;
 	/** Null without a model, in replay mode, and when the store refuses every change. */
 	agent: IntentAgent | null;
+	model: IntentConfig["model"];
+	screenshots: boolean;
 	store: IntentStore;
 	updates: StepUpdates;
 	limits: IntentLimits;
@@ -49,26 +55,25 @@ export interface TestScope {
 	localPath(key: string): string;
 }
 
-export interface FinishedStep {
+export interface FinishedStep extends Step {
 	key: string;
-	intent: string;
 	code: string;
 }
 
 export function createTestScope(
-	options: IntentOptions | undefined,
+	options: IntentConfig | undefined,
 	testInfo: TestInfo,
 	request: APIRequestContext,
 	session: SessionOptions,
 ): TestScope {
-	assertIntentOptions(options);
+	assertIntentConfig(options);
 	const { mode, source: modeSource } = resolveIntentModeWithSource(
 		options.mode,
 		process.env,
 	);
 	const root = configDirectory(testInfo.config);
 	const updates =
-		mode === "replay" ? REPLAY_UPDATES : options.store.updates(process.env);
+		mode !== "auto" ? REPLAY_UPDATES : options.store.updates(process.env);
 	const titles = testInfo.titlePath.slice(1);
 	const testTitle = titles.join(" > ");
 	const intentRoot = path.join(root, INTENT_DIRECTORY);
@@ -76,6 +81,8 @@ export function createTestScope(
 	return {
 		mode,
 		modeSource,
+		model: mode === "no-model" ? undefined : options.model,
+		screenshots: options.screenshots ?? true,
 		agent: updates.refused
 			? null
 			: (options.agent ??

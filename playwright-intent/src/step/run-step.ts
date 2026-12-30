@@ -1,4 +1,3 @@
-import { pathToFileURL } from "node:url";
 import {
 	type APIRequestContext,
 	type BrowserContext,
@@ -20,6 +19,7 @@ import { readTestFile } from "../fixture/test-file";
 import type { TestScope } from "../fixture/test-scope";
 import { INTENT_MODE_ENV } from "../options";
 import { materializeStep } from "../store/local-files";
+import { executeStep } from "./execute-step";
 import { handleStepFailure } from "./handle-failure";
 import {
 	assertVariablesMatch,
@@ -28,8 +28,8 @@ import {
 } from "./intent-text";
 import { recordChange } from "./record-change";
 import { saveStep } from "./save-step";
-import { parseStepCode, parseStepHeader } from "./step-file";
-import { stepKey } from "./step-path";
+import { parseStepBody, parseStepHeader } from "./step-file";
+import { type Step, stepKey, stepLabel } from "./step-path";
 
 /** What a step file receives. Steps can't import anything else at runtime. */
 export interface StepContext {
@@ -40,7 +40,12 @@ export interface StepContext {
 	vars: StepVariables;
 }
 
-type StepFunction = (context: StepContext) => Promise<void>;
+export type VerifyContext = Pick<StepContext, "page" | "expect" | "vars">;
+
+interface StepCall extends Step {
+	key: string;
+	line: number | undefined;
+}
 
 /** Without `actionTimeout`, a stale locator would wait for the test timeout. */
 const DIAGNOSED_ACTION_TIMEOUT_MS = 15_000;
@@ -48,34 +53,37 @@ const DIAGNOSED_ACTION_TIMEOUT_MS = 15_000;
 export async function runStep(
 	scope: TestScope,
 	page: Page,
-	intent: string,
+	step: Step,
 	vars: StepVariables,
 	line: number | undefined,
 ): Promise<void> {
-	assertVariablesMatch(intent, vars);
-
-	const key = stepKey({
-		testFile: scope.testFile,
-		titles: scope.titles,
-		intent,
-	});
-	claimStep(scope, key, intent);
-
-	const context: StepContext = {
-		page,
-		context: page.context(),
-		request: scope.request,
-		expect,
-		vars,
-	};
+	const { intent } = step;
 
 	try {
-		const source = await readStep(scope, key, intent);
+		assertVariablesMatch(intent, vars);
+
+		const key = stepKey({
+			testFile: scope.testFile,
+			titles: scope.titles,
+			...step,
+		});
+		claimStep(scope, key, intent);
+
+		const context: StepContext = {
+			page,
+			context: page.context(),
+			request: scope.request,
+			expect,
+			vars,
+		};
+
+		const call = { ...step, key, line };
+		const source = await readStep(scope, call);
 		const code =
 			source === null
-				? await generateStep(scope, context, key, intent, line)
-				: await replayStep(scope, context, key, intent, source, line);
-		scope.finishedSteps.push({ key, intent, code });
+				? await generateStep(scope, context, call)
+				: await replayStep(scope, context, call, source);
+		scope.finishedSteps.push({ ...step, key, code });
 	} catch (error) {
 		// These already explain themselves, so there's nothing to diagnose.
 		if (error instanceof IntentError) scope.diagnosed = true;
@@ -96,8 +104,7 @@ function claimStep(scope: TestScope, key: string, intent: string): void {
 /** Returns the stored source, or null when the step needs generating. */
 async function readStep(
 	scope: TestScope,
-	key: string,
-	intent: string,
+	{ key, intent, kind }: StepCall,
 ): Promise<string | null> {
 	const source = await scope.store.get(key);
 	if (source === null) return null;
@@ -109,50 +116,33 @@ async function readStep(
 				"titles may map to the same folder, or its header was edited.",
 		);
 	}
-	return header.intent === intent ? source : null;
-}
-
-async function importStep(file: string): Promise<StepFunction> {
-	return (await import(pathToFileURL(file).href)).default as StepFunction;
+	return header.kind === kind && header.intent === intent ? source : null;
 }
 
 /** Returns the code that ended up doing the step. */
 async function replayStep(
 	scope: TestScope,
 	context: StepContext,
-	key: string,
-	intent: string,
+	call: StepCall,
 	source: string,
-	line: number | undefined,
 ): Promise<string> {
-	const code = parseStepCode(source);
-	const file = scope.localPath(key);
+	const { code, codeLine } = parseStepBody(source);
+	const file = scope.localPath(call.key);
 	await materializeStep(file, source);
 
 	if (!scope.agent) {
-		const step = await importStep(file);
-		await step(context);
+		await executeStep(scope, context, call, file);
 		return code;
 	}
 
 	const { actionTimeout } = scope.session;
-	const running = {
-		key,
-		intent,
-		code,
-		line,
-		started: false,
-		context,
-	};
+	const running = { ...call, code, codeLine, started: false, context };
 	scope.currentStep = running;
 	context.context.setDefaultTimeout(
 		actionTimeout || DIAGNOSED_ACTION_TIMEOUT_MS,
 	);
-
 	try {
-		const step = await importStep(file);
-		running.started = true;
-		await step(context);
+		await executeStep(scope, context, call, file, running);
 		return code;
 	} catch (error) {
 		context.context.setDefaultTimeout(actionTimeout || 0);
@@ -167,18 +157,17 @@ async function replayStep(
 async function generateStep(
 	scope: TestScope,
 	context: StepContext,
-	key: string,
-	intent: string,
-	line: number | undefined,
+	call: StepCall,
 ): Promise<string> {
-	if (scope.mode === "replay") {
+	const { key, intent, kind, line } = call;
+	if (scope.mode !== "auto") {
 		const origin =
 			scope.modeSource === "env"
-				? `${INTENT_MODE_ENV}=replay`
-				: 'use.intent.mode="replay"';
+				? `${INTENT_MODE_ENV}=${scope.mode}`
+				: `use.intentConfig.mode="${scope.mode}"`;
 		throw new IntentChangeRejectedError(
-			`Replay mode (${origin}) refused to generate missing step "${intent}" at .intent/${key}. ` +
-				"Run without replay mode to generate and save it first.",
+			`${scope.mode === "no-model" ? "No-model" : "Replay"} mode (${origin}) refused to generate missing step "${intent}" at .intent/${key}. ` +
+				"Run in auto mode to generate and save it first.",
 		);
 	}
 	if (scope.updates.refused) {
@@ -189,7 +178,7 @@ async function generateStep(
 	}
 	if (!scope.agent) {
 		throw new IntentNoAgentError(
-			`Generating "${intent}" needs a model. Set use.intent.model in playwright.config.ts to a Vercel AI Gateway id like "openai/gpt-6-luna", or to a model from an AI SDK provider. See https://endform.dev/docs/intent/models`,
+			`Generating "${intent}" needs a model. Set use.intentConfig.model in playwright.config.ts to a Vercel AI Gateway id like "openai/gpt-6-luna", or to a model from an AI SDK provider. See https://endform.dev/docs/intent/models`,
 		);
 	}
 	const agent = scope.agent;
@@ -203,13 +192,14 @@ async function generateStep(
 			agent.generate(
 				{
 					intent,
+					kind,
 					testTitle: scope.testTitle,
 					testFile,
 					variableNames: placeholderNames(intent),
-					previousSteps: scope.finishedSteps.map((step) => step.intent),
+					previousSteps: scope.finishedSteps.map(stepLabel),
 					limits: scope.limits,
 				},
-				createAgentSession(context, scope.session),
+				createAgentSession(context, scope.session, kind),
 			),
 		{ box: true },
 	);
@@ -227,7 +217,7 @@ async function generateStep(
 		);
 	}
 
-	const source = await saveStep(scope, key, intent, outcome.code);
+	const source = await saveStep(scope, context, call, outcome);
 	await recordChange(scope, { kind: "write", key, cause: "generate", source });
 
 	if (outcome.page === "dirty") {

@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -43,18 +44,18 @@ export interface RunOptions {
 	github?: FakeGitHub;
 	/** Makes that pull request come from a fork. */
 	fromFork?: boolean;
-	/** Runs with a config that sets no `use.intent.store`. */
+	/** Runs with a config that sets no `use.intentConfig.store`. */
 	withoutStore?: boolean;
 	/** Runs without an agent, like a config that sets no model. */
 	withoutAgent?: boolean;
 	/** Test files to run. Defaults to the checkout test, which passes cleanly. */
 	files?: string[];
 	grep?: string;
-	/** Text for `use.intent.context` to return. */
+	/** Text for `use.intentConfig.context` to return. */
 	failureContext?: string;
-	/** Sets `use.intent.prompts.generate`. `{default}` is the built-in text. */
+	/** Sets `use.intentConfig.prompts.generate`. `{default}` is the built-in text. */
 	generatePrompt?: string;
-	/** Sets `use.intent.prompts.diagnose`. `{default}` is the built-in text. */
+	/** Sets `use.intentConfig.prompts.diagnose`. `{default}` is the built-in text. */
 	diagnosePrompt?: string;
 	/** Sets the test timeout, to reach timeouts quickly. */
 	timeout?: number;
@@ -480,5 +481,5 @@ function collectSpecs(suite: JsonSuite): JsonSpec[] {
 }
 
 function firstLine(message = ""): string {
-	return message.split("\n")[0] ?? "";
+	return stripVTControlCharacters(message.split("\n")[0] ?? "");
 }

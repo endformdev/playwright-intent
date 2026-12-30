@@ -5,7 +5,7 @@ sidebar:
   order: 2
 ---
 
-The agent writes steps with the model you set in `model`. It only runs when a step is new or a saved step fails. Every other run replays saved code without calling a model.
+The agent writes steps with the model you set in `model`. It only runs when a step is new or a saved step fails. When a verification returns evidence, the same model evaluates it in a separate request. Judging needs structured JSON output and image support for screenshots.
 
 `model` takes either of these:
 
@@ -76,10 +76,10 @@ By hand, install the package as a dev dependency, import the provider, and set i
 ```ts
 import { anthropic } from "@ai-sdk/anthropic";
 
-const intent = {
+const intentConfig = {
 	model: anthropic("claude-opus-5-5"),
 	store: fileStore({ updates: { local: allow(), ci: refuse() } }),
-} satisfies IntentOptions;
+} satisfies IntentConfig;
 ```
 
 Each provider reads its key from the variable in the table. Use the provider's own model ids here, not the Gateway's.
@@ -122,11 +122,11 @@ const proxy = createOpenAICompatible({
 	apiKey: process.env.PROXY_API_KEY,
 });
 
-const intent = {
+const intentConfig = {
 	model: proxy("gpt-6-luna"),
 	screenshots: false,
 	store: fileStore({ updates: { local: allow(), ci: refuse() } }),
-} satisfies IntentOptions;
+} satisfies IntentConfig;
 ```
 
 OpenAI-compatible providers send tool results as text, so a screenshot would reach the model as a long base64 string. That's why this example sets `screenshots: false`. If your server accepts images in tool results, set `supportsMultiPartToolContent: true` in `createOpenAICompatible` instead, and leave screenshots on.
@@ -143,9 +143,9 @@ model: process.env.INTENT_MODEL ?? "openai/gpt-6-luna",
 
 ## Keys in CI
 
-CI only needs a key when it can generate or repair steps. With `ci: refuse()`, as `init` sets up, CI replays saved steps and never calls a model.
+CI needs a key for generation, diagnosis and evidence judgments. Both `ci: refuse()` and `mode: "replay"` still allow judgments. Use `mode: "no-model"` in jobs that must run without a model.
 
-With `propose()`, `commit()` or a remote store, pass your provider's key to the job that runs the tests, under the name the provider reads:
+For jobs that need a model, pass your provider's key to the job that runs the tests, under the name the provider reads:
 
 ```yaml
 - run: npx playwright test

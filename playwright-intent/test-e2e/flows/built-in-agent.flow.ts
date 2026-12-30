@@ -39,7 +39,9 @@ flow.describe("the built-in agent", () => {
 			await project.run();
 
 			const [firstCall] = await project.modelCalls();
-			expect(firstCall).toContain(`>> \\t\\tawait ai.do(\\"${INTENT.add}\\");`);
+			expect(firstCall).toContain(
+				`>> \\t\\tawait intent.do(\\"${INTENT.add}\\");`,
+			);
 			expect(firstCall).toContain('name: \\"Thank you\\"');
 		},
 	);
@@ -168,7 +170,7 @@ flow.describe("the built-in agent", () => {
 
 		expect(run.exitCode).toBe(1);
 		expect(run.test(CHECKOUT_TEST).errors[0]).toContain(
-			"can't be combined with use.intent.agent",
+			"can't be combined with use.intentConfig.agent",
 		);
 	});
 });
